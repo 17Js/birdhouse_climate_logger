@@ -257,19 +257,24 @@ void app_main(void)
         event_log_init();
     }
 
+    // 4b. Write the extensionless identity files (firmware ID,
+    //     hardware ID, firmware version) in the SD root BEFORE the
+    //     time-set prompt: the prompt blocks indefinitely when
+    //     wait_for_time_sync=true, and writing identity files after
+    //     it meant a card inspected while waiting still showed the
+    //     old, un-underscored Card_ID_* file from a previous build.
+    //     The clock is already synced above, so metadata timestamps
+    //     are real.
+    if (sd_ok && config_ok) {
+        config_ensure_identity_files();
+    }
+
 #if SERIAL_TIME_PROMPT_ENABLED
     maybe_set_time_from_serial();
     // The prompt may have just set a new RTC time; re-sync so file
     // metadata written below uses it.
     ds3231_sync_system_time();
 #endif
-
-    // 4b. Now that the clock is synced, write the extensionless
-    //     identity files (firmware ID, hardware ID, firmware
-    //     version) in the SD root.
-    if (sd_ok && config_ok) {
-        config_ensure_identity_files();
-    }
 
     if (sensor_mgmt_init() != ESP_OK) {
         ESP_LOGW(TAG, "Sensor init had failures; failed reads will log -999.00");
