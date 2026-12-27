@@ -6,14 +6,14 @@
 #include <stddef.h>
 
 #define CONFIG_PATH          "/sdcard/config.json"
-#define DEFAULT_SOFTWARE_ID  "BIRDHOUSE-01"
+#define DEFAULT_FIRMWARE_ID  "BIRDHOUSE-01"
 #define DEFAULT_TIMEZONE     "America/New_York"
-#define SOFTWARE_ID_MAX_LEN  31
+#define FIRMWARE_ID_MAX_LEN  31
 #define TIMEZONE_MAX_LEN     63
 #define ACTIVE_LOG_MAX_LEN   127
 
 typedef struct {
-    char software_id[SOFTWARE_ID_MAX_LEN + 1];
+    char firmware_id[FIRMWARE_ID_MAX_LEN + 1];
     /* Minutes between samples (fractional, e.g. 0.5 = every 30 s),
      * from "sample_interval_min" in config.json. Clamped to
      * 0.05..1440 minutes on load. */
@@ -63,12 +63,12 @@ const char *config_timezone_posix(void);
  * no separators -- colons are illegal in FAT filenames). */
 const char *config_hardware_id(void);
 
-/* Software version, single source of truth: the VERSION in the
+/* Firmware version, single source of truth: the VERSION in the
  * top-level CMakeLists.txt, via esp_app_desc(). */
-const char *config_software_version(void);
+const char *config_firmware_version(void);
 
 /* Writes the three extensionless identity files in the SD root --
- * named "_<software ID>", "_<hardware ID>", and "_<version>"
+ * named "_<firmware ID>", "_<hardware ID>", and "_<version>"
  * (the "_" prefix sorts ahead of config.json and logs/ in an
  * alphabetical listing) -- only if missing or their content differs.
  * Contents are the ID/version string plus a newline. Must be called
@@ -88,8 +88,8 @@ esp_err_t config_set_wait_for_time_sync(bool wait);
 
 /* Resolves the full path of the log file to append to for an entry
  * whose UTC timestamp is `utc_timestamp` ("YYYY-MM-DD HH:MM:SS").
- * Reuses config.active_log if it still matches the current software
- * and hardware IDs; otherwise mints "SID_YYYYMMDD_HID.csv" from
+ * Reuses config.active_log if it still matches the current firmware
+ * and hardware IDs; otherwise mints "FID_YYYYMMDD_HID.csv" from
  * the UTC date, persists it as active_log, and returns its path
  * under /sdcard/logs/. An unusable timestamp yields
  * /sdcard/logs/nodate.csv and is NOT persisted. */

@@ -170,14 +170,14 @@ void app_main(void)
 
     // 3. Initialize SD Card, then load config.json (applies the
     //    timezone) and write the extensionless identity files
-    //    (software ID, hardware ID, software version) in the SD root.
+    //    (firmware ID, hardware ID, firmware version) in the SD root.
     if (sd_card_init() != ESP_OK) {
         ESP_LOGE(TAG, "Failed to initialize SD card!");
     } else if (config_load() == ESP_OK) {
         config_ensure_identity_files();
         const app_config_t *cfg = config_get();
-        ESP_LOGI(TAG, "Identity: SID=%s HID=%s version=%s interval=%g min timezone=%s (%s)",
-                 cfg->software_id, config_hardware_id(), config_software_version(),
+        ESP_LOGI(TAG, "Identity: FID=%s HID=%s version=%s interval=%g min timezone=%s (%s)",
+                 cfg->firmware_id, config_hardware_id(), config_firmware_version(),
                  cfg->sample_interval_min, cfg->timezone,
                  config_timezone_posix());
     }

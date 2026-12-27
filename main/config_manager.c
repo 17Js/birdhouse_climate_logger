@@ -14,7 +14,7 @@ static const char *TAG = "CONFIG";
 static app_config_t s_config;
 static bool s_loaded = false;
 static char s_hardware_id[24];
-static char s_software_version[32];
+static char s_firmware_version[32];
 static char s_timezone_posix[TIMEZONE_MAX_LEN + 1] = "UTC0";
 
 /* IANA-style names -> POSIX TZ strings. POSIX offsets are inverted
@@ -38,13 +38,13 @@ static const struct { const char *name; const char *posix; } s_tz_table[] = {
 
 static void config_set_defaults(void) {
     memset(&s_config, 0, sizeof(s_config));
-    snprintf(s_config.software_id, sizeof(s_config.software_id), "%s", DEFAULT_SOFTWARE_ID);
+    snprintf(s_config.firmware_id, sizeof(s_config.firmware_id), "%s", DEFAULT_FIRMWARE_ID);
     snprintf(s_config.timezone, sizeof(s_config.timezone), "%s", DEFAULT_TIMEZONE);
     s_config.sample_interval_min = DEEP_SLEEP_DURATION_MIN;
 }
 
-static bool software_id_is_valid(const char *id) {
-    if (id == NULL || id[0] == '\0' || strlen(id) > SOFTWARE_ID_MAX_LEN) return false;
+static bool firmware_id_is_valid(const char *id) {
+    if (id == NULL || id[0] == '\0' || strlen(id) > FIRMWARE_ID_MAX_LEN) return false;
     if (strcmp(id, ".") == 0 || strcmp(id, "..") == 0) return false;
     for (const char *p = id; *p; p++) {
         unsigned char c = (unsigned char)*p;
@@ -187,13 +187,13 @@ const char *config_hardware_id(void) {
     return s_hardware_id;
 }
 
-const char *config_software_version(void) {
-    if (s_software_version[0] == '\0') {
+const char *config_firmware_version(void) {
+    if (s_firmware_version[0] == '\0') {
         const esp_app_desc_t *desc = esp_app_get_description();
-        snprintf(s_software_version, sizeof(s_software_version), "%s",
+        snprintf(s_firmware_version, sizeof(s_firmware_version), "%s",
                  desc != NULL && desc->version[0] != '\0' ? desc->version : "unknown");
     }
-    return s_software_version;
+    return s_firmware_version;
 }
 
 esp_err_t config_save(void) {
@@ -205,8 +205,8 @@ esp_err_t config_save(void) {
         ESP_LOGE(TAG, "Failed to open %s for writing", tmp_path);
         return ESP_FAIL;
     }
-    fprintf(f, "{\n  \"software_id\": \"%s\",\n  \"sample_interval_min\": %g,\n  \"timezone\": \"%s\",\n  \"wait_for_time_sync\": %s",
-            s_config.software_id, s_config.sample_interval_min,
+    fprintf(f, "{\n  \"firmware_id\": \"%s\",\n  \"sample_interval_min\": %g,\n  \"timezone\": \"%s\",\n  \"wait_for_time_sync\": %s",
+            s_config.firmware_id, s_config.sample_interval_min,
             s_config.timezone, s_config.wait_for_time_sync ? "true" : "false");
     if (s_config.active_log[0] != '\0') {
         fprintf(f, ",\n  \"active_log\": \"%s\"", s_config.active_log);
@@ -253,17 +253,33 @@ esp_err_t config_load(void) {
 
     /* No full JSON validation: the accessors simply miss keys they
      * cannot find/parse, leaving firmware defaults in place. */
-    char sid[SOFTWARE_ID_MAX_LEN + 1];
-    if (json_get_string(buf, "software_id", sid, sizeof(sid))) {
-        if (software_id_is_valid(sid)) {
-            snprintf(s_config.software_id, sizeof(s_config.software_id), "%s", sid);
+    /* Canonical key is "firmware_id". The old "software_id" key is
+     * still honoured on load only, so cards written by v1.1.0 keep
+     * working; the next config_save() writes "firmware_id" only. */
+    char fid[FIRMWARE_ID_MAX_LEN + 1];
+    if (json_get_string(buf, "firmware_id", fid, sizeof(fid)) ||
+        json_get_string(buf, "software_id", fid, sizeof(fid))) {
+        if (firmware_id_is_valid(fid)) {
+            snprintf(s_config.firmware_id, sizeof(s_config.firmware_id), "%s", fid);
         } else {
-            ESP_LOGW(TAG, "Invalid software_id '%s' in %s; keeping '%s'",
-                     sid, CONFIG_PATH, s_config.software_id);
+            ESP_LOGW(TAG, "Invalid firmware_id '%s' in %s; keeping '%s'",
+                     fid, CONFIG_PATH, s_config.firmware_id);
         }
     }
+    /* Canonical unit is MINUTES: "sample_interval_min" (fractional,
+     * e.g. 0.25 = every 15 s). The old "sample_interval_sec" key is
+     * still honoured on load only (converted /60) so a seconds-based
+     * edit is not silently ignored; the next config_save() writes
+     * "sample_interval_min" only. */
     double interval = 0;
-    if (json_get_number(buf, "sample_interval_min", &interval)) {
+    bool have_interval = json_get_number(buf, "sample_interval_min", &interval);
+    if (!have_interval && json_get_number(buf, "sample_interval_sec", &interval)) {
+        ESP_LOGW(TAG, "Legacy sample_interval_sec=%g s; converting to %g min "
+                 "(next save writes sample_interval_min only)", interval, interval / 60.0);
+        interval /= 60.0;
+        have_interval = true;
+    }
+    if (have_interval) {
         /* Clamp: a too-short interval would spin the load rail. */
         if (interval < 0.05) s_config.sample_interval_min = 0.05;
         else if (interval > 1440) s_config.sample_interval_min = 1440;
@@ -283,8 +299,8 @@ esp_err_t config_load(void) {
     }
 
     s_loaded = true;
-    ESP_LOGI(TAG, "Config loaded: software_id=%s sample_interval_min=%g timezone=%s wait_for_time_sync=%s%s%s",
-             s_config.software_id, s_config.sample_interval_min,
+    ESP_LOGI(TAG, "Config loaded: firmware_id=%s sample_interval_min=%g timezone=%s wait_for_time_sync=%s%s%s",
+             s_config.firmware_id, s_config.sample_interval_min,
              s_config.timezone, s_config.wait_for_time_sync ? "true" : "false",
              s_config.active_log[0] ? " active_log=" : "", s_config.active_log);
     config_apply_timezone();
@@ -323,12 +339,12 @@ esp_err_t config_ensure_identity_files(void) {
      * an alphabetical listing. Content is the same string plus a
      * newline. */
     struct { const char *path; const char *content; } files[3];
-    files[0].path = s_config.software_id;
-    files[0].content = s_config.software_id;
+    files[0].path = s_config.firmware_id;
+    files[0].content = s_config.firmware_id;
     files[1].path = config_hardware_id();
     files[1].content = config_hardware_id();
-    files[2].path = config_software_version();
-    files[2].content = config_software_version();
+    files[2].path = config_firmware_version();
+    files[2].content = config_firmware_version();
     char content[64];
     char full_path[80];
     esp_err_t ret = ESP_OK;
@@ -342,13 +358,13 @@ esp_err_t config_ensure_identity_files(void) {
     return ret;
 }
 
-/* True if active_log still belongs to the current software+hardware
- * IDs: "SID_YYYYMMDD_HID.csv". */
+/* True if active_log still belongs to the current firmware+hardware
+ * IDs: "FID_YYYYMMDD_HID.csv". */
 static bool active_log_matches_current_ids(void) {
     const char *hid = config_hardware_id();
-    char prefix[SOFTWARE_ID_MAX_LEN + 2];
+    char prefix[FIRMWARE_ID_MAX_LEN + 2];
     char suffix[24 + 6];
-    snprintf(prefix, sizeof(prefix), "%s_", s_config.software_id);
+    snprintf(prefix, sizeof(prefix), "%s_", s_config.firmware_id);
     snprintf(suffix, sizeof(suffix), "_%s.csv", hid);
     size_t plen = strlen(prefix), slen = strlen(suffix);
     return s_config.active_log[0] != '\0' &&
@@ -377,12 +393,12 @@ esp_err_t config_resolve_active_log(const char *utc_timestamp,
     /* First entry for these IDs: mint the file name from the UTC
      * date the log started and persist it so later wakes append here.
      * utc_timestamp is "YYYY-MM-DD HH:MM:SS"; the name uses the
-     * compact YYYYMMDD form, e.g. "SID_20261226_HID.csv". */
+     * compact YYYYMMDD form, e.g. "FID_20261226_HID.csv". */
     int year = atoi(utc_timestamp);
     int mon = atoi(utc_timestamp + 5);
     int day = atoi(utc_timestamp + 8);
     snprintf(s_config.active_log, sizeof(s_config.active_log), "%s_%04d%02d%02d_%s.csv",
-             s_config.software_id, year, mon, day, config_hardware_id());
+             s_config.firmware_id, year, mon, day, config_hardware_id());
     if (config_save() != ESP_OK) {
         ESP_LOGW(TAG, "Could not persist new active_log '%s' (will re-mint next wake)",
                  s_config.active_log);
