@@ -4,6 +4,7 @@
   "timezone": "America/New_York",
   "wait_for_time_sync": false,
   "awake_hold_sec": 0,
+  "sd_fail_hold_sec": 10,
   "log_level_serial": "info",
   "log_level_file": "warn",
   "active_log_read_only": true,

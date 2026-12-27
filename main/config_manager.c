@@ -46,6 +46,7 @@ static void config_set_defaults(void) {
     snprintf(s_config.firmware_id, sizeof(s_config.firmware_id), "%s", DEFAULT_FIRMWARE_ID);
     snprintf(s_config.timezone, sizeof(s_config.timezone), "%s", DEFAULT_TIMEZONE);
     s_config.sample_interval_min = DEEP_SLEEP_DURATION_MIN;
+    s_config.sd_fail_hold_sec = 10;
     snprintf(s_config.log_level_serial, sizeof(s_config.log_level_serial), "info");
     snprintf(s_config.log_level_file, sizeof(s_config.log_level_file), "warn");
 }
@@ -129,6 +130,12 @@ double config_sample_interval_min(void) {
 
 uint32_t config_awake_hold_sec(void) {
     return s_config.awake_hold_sec;
+}
+
+uint32_t config_sd_fail_hold_sec(void) {
+    /* Before config_load() (e.g. no card to load from) the struct is
+     * still zero-initialised, so fall back to the built-in default. */
+    return s_loaded ? s_config.sd_fail_hold_sec : 10;
 }
 
 bool config_wait_for_time_sync(void) {
@@ -256,10 +263,11 @@ esp_err_t config_save(void) {
         ESP_LOGE(TAG, "Failed to open %s for writing", tmp_path);
         return ESP_FAIL;
     }
-    fprintf(f, "{\n  \"firmware_id\": \"%s\",\n  \"sample_interval_min\": %g,\n  \"timezone\": \"%s\",\n  \"wait_for_time_sync\": %s,\n  \"awake_hold_sec\": %u,\n  \"log_level_serial\": \"%s\",\n  \"log_level_file\": \"%s\"", 
+    fprintf(f, "{\n  \"firmware_id\": \"%s\",\n  \"sample_interval_min\": %g,\n  \"timezone\": \"%s\",\n  \"wait_for_time_sync\": %s,\n  \"awake_hold_sec\": %u,\n  \"sd_fail_hold_sec\": %u,\n  \"log_level_serial\": \"%s\",\n  \"log_level_file\": \"%s\"", 
             s_config.firmware_id, s_config.sample_interval_min,
             s_config.timezone, s_config.wait_for_time_sync ? "true" : "false",
             (unsigned int)s_config.awake_hold_sec,
+            (unsigned int)s_config.sd_fail_hold_sec,
             s_config.log_level_serial, s_config.log_level_file);
     fprintf(f, ",\n  \"active_log_read_only\": true,\n  \"active_log\": \"%s\"", s_config.active_log);
     /* active_log is firmware-managed and read-only: it records the
@@ -359,6 +367,12 @@ esp_err_t config_load(void) {
         else if (hold > 3600) s_config.awake_hold_sec = 3600;
         else s_config.awake_hold_sec = (uint32_t)hold;
     }
+    double sd_hold = 0;
+    if (json_get_number(buf, "sd_fail_hold_sec", &sd_hold)) {
+        if (sd_hold < 0) s_config.sd_fail_hold_sec = 0;
+        else if (sd_hold > 3600) s_config.sd_fail_hold_sec = 3600;
+        else s_config.sd_fail_hold_sec = (uint32_t)sd_hold;
+    }
     char lvl[16];
     if (json_get_string(buf, "log_level_serial", lvl, sizeof(lvl)) && lvl[0])
         snprintf(s_config.log_level_serial, sizeof(s_config.log_level_serial), "%s", lvl);
@@ -374,6 +388,7 @@ esp_err_t config_load(void) {
     if (have_interval && (interval < 0.05 || interval > 1440)) strncat(notes, " sample_interval_min=clamped;", sizeof(notes) - strlen(notes) - 1);
     if (!json_get_string(buf, "timezone", tz, sizeof(tz))) strncat(notes, " timezone=defaulted;", sizeof(notes) - strlen(notes) - 1);
     if (hold > 3600 || hold < 0) strncat(notes, " awake_hold_sec=clamped;", sizeof(notes) - strlen(notes) - 1);
+    if (sd_hold > 3600 || sd_hold < 0) strncat(notes, " sd_fail_hold_sec=clamped;", sizeof(notes) - strlen(notes) - 1);
     if (s_config.awake_hold_sec > 0) {
         ESP_LOGI(TAG, "awake_hold_sec=%u: device stays awake %u s after each cycle for programming; set 0 to sleep immediately",
                  (unsigned int)s_config.awake_hold_sec, (unsigned int)s_config.awake_hold_sec);

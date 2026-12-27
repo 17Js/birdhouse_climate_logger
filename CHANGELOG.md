@@ -26,6 +26,9 @@ MINOR = new features, PATCH = bug fixes only.
 - Unknown timezones fall back to UTC and are recorded in the
   error log.
 - Added `tools/config.example.json`.
+- SD mount retries (3 attempts, 2 s apart); on failure the device
+  stays awake for `sd_fail_hold_sec` (default 10 s, built-in even
+  with no card) before deep sleep, so it can always be flashed.
 
 ## [1.3.0]
 

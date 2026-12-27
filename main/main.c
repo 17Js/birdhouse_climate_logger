@@ -197,10 +197,31 @@ void app_main(void)
     //    timezone). Identity files are written later, after the
     //    system clock has been synced from the RTC, so their FAT
     //    metadata timestamps are real instead of 1980.
-    bool sd_ok = sd_card_init() == ESP_OK;
+    /* SD mount with retries: a card that is still settling (or a
+     * transient SPI glitch) should not cost a whole sample. Up to
+     * 3 attempts, 2 s apart. sd_card_init() frees the SPI bus on
+     * failure, so re-calling it is safe. */
+    bool sd_ok = false;
+    for (int attempt = 1; attempt <= 3 && !sd_ok; attempt++) {
+        sd_ok = sd_card_init() == ESP_OK;
+        if (!sd_ok && attempt < 3) {
+            ESP_LOGW(TAG, "SD card init attempt %d failed; retrying in 2 s", attempt);
+            vTaskDelay(pdMS_TO_TICKS(2000));
+        }
+    }
     bool config_ok = false;
     if (!sd_ok) {
-        ESP_LOGE(TAG, "Failed to initialize SD card!");
+        /* No card: config cannot be read, so config_sd_fail_hold_sec()
+         * is the built-in default (10 s). Stay awake that long with
+         * the USB port up so the board can always be flashed/reset
+         * even when it cannot mount a card. */
+        uint32_t fail_hold = config_sd_fail_hold_sec();
+        ESP_LOGE(TAG, "Failed to initialize SD card after 3 attempts; holding awake %lu s before deep sleep (sd_fail_hold_sec)",
+                 (unsigned long)fail_hold);
+        if (fail_hold > 0) {
+            fflush(stdout);
+            vTaskDelay(pdMS_TO_TICKS(fail_hold * 1000U));
+        }
         ESP_LOGW(TAG, "No SD card: config.json (incl. wait_for_time_sync and log levels) cannot be read or cleared until the card is present");
     } else if (config_load() == ESP_OK) {
         config_ok = true;

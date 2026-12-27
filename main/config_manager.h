@@ -50,6 +50,12 @@ typedef struct {
      * programming window without racing the 15 s wake cycle.
      * Clamped to 0..3600 on load. */
     uint32_t awake_hold_sec;
+    /* Seconds to stay awake (USB port up) after the SD card fails
+     * to mount, before deep sleep. This is the fallback flashing
+     * window when no card is present (config cannot be read then),
+     * so it defaults to 10 even before any config is loaded.
+     * Clamped to 0..3600 on load. */
+    uint32_t sd_fail_hold_sec;
 } app_config_t;
 
 /* Loads /sdcard/config.json into memory. If the file is missing,
@@ -98,6 +104,11 @@ double config_sample_interval_min(void);
 
 /* Seconds to hold awake after each cycle (config.awake_hold_sec). */
 uint32_t config_awake_hold_sec(void);
+
+/* Seconds to hold awake after an SD mount failure
+ * (config.sd_fail_hold_sec; default 10, used even if the config
+ * itself could not be loaded because there is no card). */
+uint32_t config_sd_fail_hold_sec(void);
 
 /* Current value of wait_for_time_sync. */
 bool config_wait_for_time_sync(void);

@@ -177,6 +177,7 @@ log. Invalid or missing fields fall back to defaults.
   "timezone": "America/New_York",
   "wait_for_time_sync": false,
   "awake_hold_sec": 5,
+  "sd_fail_hold_sec": 10,
   "log_level_serial": "info",
   "log_level_file": "warn",
   "active_log_read_only": true,
@@ -191,6 +192,7 @@ log. Invalid or missing fields fall back to defaults.
 | `timezone` | string | `America/New_York` | IANA-style name from the built-in table (below) or a raw POSIX TZ string. Unknown names fall back to UTC. |
 | `wait_for_time_sync` | bool | `false` | When `true`, the device blocks at a serial time-set prompt on boot. Cleared automatically after a successful set or a `c` keypress. |
 | `awake_hold_sec` | number | `0` | Seconds to stay awake (USB up) after each cycle before deep sleep — a programming window so flashing doesn't race a sub-second wake. Clamped to `0`–`3600`. |
+| `sd_fail_hold_sec` | number | `10` | Seconds to stay awake (USB up) after the SD card fails to mount (3 attempts, 2 s apart) before deep sleep. This is the fallback flashing window when there is no card to read the config from, so the built-in default of 10 applies even before any config loads. Clamped to `0`–`3600`. |
 | `log_level_serial` | string | `"info"` | Serial verbosity: `"none"`/`"error"`/`"warn"`/`"info"`/`"debug"`/`"verbose"`. |
 | `log_level_file` | string | `"warn"` | On-card error-log verbosity, same values. Cannot record levels above `log_level_serial`. |
 | `active_log_read_only` | bool | `true` | Marker only: `active_log` is firmware-managed. Editing `active_log` by hand has no effect. |
