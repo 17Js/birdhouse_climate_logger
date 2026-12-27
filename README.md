@@ -97,7 +97,7 @@ firmware writes a default `config.json` if none exists.
 /sdcard/
 ├── _Firmware_v1.3.0          extensionless identity files (see below)
 ├── _MAC_10003BDCB594
-├── Card_ID_HOMEKITCHEN-01
+├── _Card_ID_HOMEKITCHEN-01
 ├── config.json
 └── logs/
     └── HOMEKITCHEN-01_v1.3.0_20261227_ESP32C3-10003BDCB594.csv
@@ -111,9 +111,9 @@ Written only when missing or changed, so they don't wear the card:
 | :--- | :--- |
 | `_Firmware_v<X.Y.Z>` | The firmware version (from the top-level `CMakeLists.txt`) |
 | `_MAC_<12 hex digits>` | The chip's MAC address. **Previous** `_MAC_*` files are preserved, as a record of every device that has used the card. |
-| `Card_ID_<firmware_id>` | The `firmware_id` from `config.json` |
+| `_Card_ID_<firmware_id>` | The `firmware_id` from `config.json` |
 
-Stale `_`- and `Card_ID_`-prefixed files from a previous firmware ID or
+Stale `_`-prefixed files from a previous firmware ID or
 version are deleted, except preserved `_MAC_*` files. The leading `_`
 makes them sort before `config.json` and `logs/`.
 
@@ -173,7 +173,7 @@ log. Invalid or missing fields fall back to defaults.
 
 | Key | Type | Default | Meaning |
 | :--- | :--- | :--- | :--- |
-| `firmware_id` | string | `BIRDHOUSE-01` | Card/installation ID. Used in the `Card_ID_*` file and log filenames. No `/ \ : * ? " < > \|`, control characters, or leading/trailing whitespace; max 31 chars. Changing it (without touching `active_log`) starts a new log. |
+| `firmware_id` | string | `BIRDHOUSE-01` | Card/installation ID. Used in the `_Card_ID_*` file and log filenames. No `/ \ : * ? " < > \|`, control characters, or leading/trailing whitespace; max 31 chars. Changing it (without touching `active_log`) starts a new log. |
 | `sample_interval_min` | number | `1.0` | Minutes between samples; fractional values allowed (`0.5` = 30 s). Clamped to `0.05`–`1440`. |
 | `timezone` | string | `America/New_York` | IANA-style name from the built-in table (below) or a raw POSIX TZ string. Unknown names fall back to UTC. |
 | `wait_for_time_sync` | bool | `false` | When `true`, the device blocks at a serial time-set prompt on boot. Cleared automatically after a successful set or a `c` keypress. |

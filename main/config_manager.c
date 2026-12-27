@@ -367,13 +367,14 @@ esp_err_t config_ensure_identity_files(void) {
      * prefixes so the meaning survives a bare filename listing:
      *   _Firmware_v<version>   e.g. _Firmware_v1.3.0
      *   _MAC_<12 hex digits>   e.g. _MAC_10003BDCB594
-     *   Card_ID_<firmware_id>  e.g. Card_ID_HOMEKITCHEN-01
-     * The "_" (0x5F) and "C" prefixes sort ahead of config.json
-     * and logs/. Content is the bare value plus a newline. */
+     *   _Card_ID_<firmware_id> e.g. _Card_ID_HOMEKITCHEN-01
+     * All three carry a leading "_" (0x5F), so they sort ahead
+     * of config.json and logs/. Content is the bare value plus
+     * a newline. */
     char fw_name[48], mac_name[32], card_name[48];
     snprintf(fw_name, sizeof(fw_name), "_Firmware_v%s", config_firmware_version());
     snprintf(mac_name, sizeof(mac_name), "_MAC_%s", mac_hex());
-    snprintf(card_name, sizeof(card_name), "Card_ID_%s", s_config.firmware_id);
+    snprintf(card_name, sizeof(card_name), "_Card_ID_%s", s_config.firmware_id);
     struct { const char *name; const char *content; } files[3];
     files[0].name = fw_name;
     files[0].content = config_firmware_version();
@@ -393,9 +394,9 @@ esp_err_t config_ensure_identity_files(void) {
     }
     /* Remove stale identity files left by a previous firmware ID
      * or firmware version (e.g. renaming BIRDHOUSE-01 ->
-     * HOMEKITCHEN-01 used to leave "Card_ID_BIRDHOUSE-01" behind,
+     * HOMEKITCHEN-01 used to leave "_Card_ID_BIRDHOUSE-01" behind,
      * and upgrading left "_Firmware_v1.2.0" behind). Identity
-     * files are the "_"- and "Card_ID_"-prefixed regular files in
+     * files are the "_"-prefixed regular files in
      * the SD root, so any such file that is not one of the three
      * just written is stale and is deleted -- EXCEPT "_MAC_"
      * files. Those are a provenance record of every device that
@@ -407,6 +408,8 @@ esp_err_t config_ensure_identity_files(void) {
         while ((ent = readdir(dir)) != NULL) {
             if (!(ent->d_name[0] == '_' && ent->d_name[1] != '\0') &&
                 strncmp(ent->d_name, "Card_ID_", 8) != 0) continue;
+            /* The second clause only catches pre-underscore "Card_ID_"
+             * files left on old cards; new files are "_Card_ID_". */
             bool current = false;
             for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++) {
                 if (strcmp(ent->d_name, files[i].name) == 0) { current = true; break; }

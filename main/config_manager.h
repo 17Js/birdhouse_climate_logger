@@ -76,8 +76,8 @@ const char *config_firmware_version(void);
 
 /* Writes the three extensionless identity files in the SD root:
  * "_Firmware_v<version>", "_MAC_<12 hex digits>", and
- * "Card_ID_<firmware ID>" -- only if missing or their content
- * differs, and deletes any other "_"- or "Card_ID_"-prefixed
+ * "_Card_ID_<firmware ID>" -- only if missing or their content
+ * differs, and deletes any other "_"-prefixed
  * files in the SD root, so stale files from a previous firmware
  * ID or firmware version do not linger. Previous "_MAC_" files
  * are preserved as a record of every device that has used the
