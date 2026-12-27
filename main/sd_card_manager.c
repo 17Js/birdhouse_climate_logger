@@ -14,7 +14,7 @@ static const char *TAG = "SD_CARD";
 
 static const char *MOUNT_POINT = "/sdcard";
 static const char *LOG_DIR = "/sdcard/logs";
-/* Log file is SID-YYYY-MM-DD-HID.csv, minted from the UTC date of
+/* Log file is SID_YYYYMMDD_HID.csv, minted from the UTC date of
  * the first entry and persisted as config.active_log, then reused
  * across reboots/deep sleep until the software/hardware ID changes. */
 

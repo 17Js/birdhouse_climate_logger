@@ -108,6 +108,27 @@ static int json_get_number(const char *buf, const char *key, double *out) {
     *out = v;
     return 1;
 }
+static int json_get_bool(const char *buf, const char *key, bool *out) {
+    const char *p = json_find_value(buf, key);
+    if (p == NULL) return 0;
+    if (strncmp(p, "true", 4) == 0) { *out = true; return 1; }
+    if (strncmp(p, "false", 5) == 0) { *out = false; return 1; }
+    return 0;
+}
+
+bool config_wait_for_time_sync(void) {
+    return s_config.wait_for_time_sync;
+}
+
+esp_err_t config_set_wait_for_time_sync(bool wait) {
+    s_config.wait_for_time_sync = wait;
+    esp_err_t ret = config_save();
+    if (ret != ESP_OK) {
+        ESP_LOGW(TAG, "wait_for_time_sync=%s in RAM only; config_save failed",
+                 wait ? "true" : "false");
+    }
+    return ret;
+}
 
 const app_config_t *config_get(void) {
     return &s_config;
@@ -180,17 +201,28 @@ esp_err_t config_save(void) {
         ESP_LOGE(TAG, "Failed to open %s for writing", tmp_path);
         return ESP_FAIL;
     }
-    fprintf(f, "{\n  \"software_id\": \"%s\",\n  \"sample_interval_sec\": %lu,\n  \"timezone\": \"%s\"",
-            s_config.software_id, (unsigned long)s_config.sample_interval_sec, s_config.timezone);
+    fprintf(f, "{\n  \"software_id\": \"%s\",\n  \"sample_interval_sec\": %lu,\n  \"timezone\": \"%s\",\n  \"wait_for_time_sync\": %s",
+            s_config.software_id, (unsigned long)s_config.sample_interval_sec,
+            s_config.timezone, s_config.wait_for_time_sync ? "true" : "false");
     if (s_config.active_log[0] != '\0') {
         fprintf(f, ",\n  \"active_log\": \"%s\"", s_config.active_log);
     }
     fprintf(f, "\n}\n");
     fflush(f);
     fclose(f);
+    /* FAT rename() refuses to overwrite an existing file (EEXIST),
+     * so remove the destination first when it is already present. */
     if (rename(tmp_path, CONFIG_PATH) != 0) {
-        ESP_LOGE(TAG, "Failed to rename %s -> %s (errno %d)", tmp_path, CONFIG_PATH, errno);
-        return ESP_FAIL;
+        if (errno != EEXIST) {
+            ESP_LOGE(TAG, "Failed to rename %s -> %s (errno %d)", tmp_path, CONFIG_PATH, errno);
+            return ESP_FAIL;
+        }
+        remove(CONFIG_PATH);
+        if (rename(tmp_path, CONFIG_PATH) != 0) {
+            ESP_LOGE(TAG, "Failed to rename %s -> %s after remove (errno %d)",
+                     tmp_path, CONFIG_PATH, errno);
+            return ESP_FAIL;
+        }
     }
     return ESP_OK;
 }
@@ -241,11 +273,15 @@ esp_err_t config_load(void) {
     if (json_get_string(buf, "active_log", alog, sizeof(alog))) {
         snprintf(s_config.active_log, sizeof(s_config.active_log), "%s", alog);
     }
+    bool wait_sync = false;
+    if (json_get_bool(buf, "wait_for_time_sync", &wait_sync)) {
+        s_config.wait_for_time_sync = wait_sync;
+    }
 
     s_loaded = true;
-    ESP_LOGI(TAG, "Config loaded: software_id=%s sample_interval_sec=%lu timezone=%s%s%s",
+    ESP_LOGI(TAG, "Config loaded: software_id=%s sample_interval_sec=%lu timezone=%s wait_for_time_sync=%s%s%s",
              s_config.software_id, (unsigned long)s_config.sample_interval_sec,
-             s_config.timezone,
+             s_config.timezone, s_config.wait_for_time_sync ? "true" : "false",
              s_config.active_log[0] ? " active_log=" : "", s_config.active_log);
     config_apply_timezone();
     return ESP_OK;
@@ -278,8 +314,10 @@ esp_err_t config_ensure_identity_files(void) {
         ESP_LOGE(TAG, "config_ensure_identity_files called before config_load()");
         return ESP_ERR_INVALID_STATE;
     }
-    /* Extensionless files in the SD root, named by ID/version.
-     * Content is the same string plus a newline. */
+    /* Extensionless files in the SD root, named "_<ID/version>".
+     * The "_" prefix (0x5F) sorts ahead of config.json and logs/ in
+     * an alphabetical listing. Content is the same string plus a
+     * newline. */
     struct { const char *path; const char *content; } files[3];
     files[0].path = s_config.software_id;
     files[0].content = s_config.software_id;
@@ -291,7 +329,12 @@ esp_err_t config_ensure_identity_files(void) {
     char full_path[80];
     esp_err_t ret = ESP_OK;
     for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++) {
+        /* Remove pre-underscore versions from earlier firmware. */
         snprintf(full_path, sizeof(full_path), "/sdcard/%s", files[i].path);
+        remove(full_path);
+        snprintf(full_path, sizeof(full_path), "/sdcard/0-%s", files[i].path);
+        remove(full_path);
+        snprintf(full_path, sizeof(full_path), "/sdcard/_%s", files[i].path);
         snprintf(content, sizeof(content), "%s\n", files[i].content);
         if (write_file_if_changed(full_path, content) != ESP_OK) {
             ret = ESP_FAIL;
@@ -301,13 +344,13 @@ esp_err_t config_ensure_identity_files(void) {
 }
 
 /* True if active_log still belongs to the current software+hardware
- * IDs: "SID-YYYY-MM-DD-HID.csv". */
+ * IDs: "SID_YYYYMMDD_HID.csv". */
 static bool active_log_matches_current_ids(void) {
     const char *hid = config_hardware_id();
     char prefix[SOFTWARE_ID_MAX_LEN + 2];
-    char suffix[24 + 5];
-    snprintf(prefix, sizeof(prefix), "%s-", s_config.software_id);
-    snprintf(suffix, sizeof(suffix), "-%s.csv", hid);
+    char suffix[24 + 6];
+    snprintf(prefix, sizeof(prefix), "%s_", s_config.software_id);
+    snprintf(suffix, sizeof(suffix), "_%s.csv", hid);
     size_t plen = strlen(prefix), slen = strlen(suffix);
     return s_config.active_log[0] != '\0' &&
            strlen(s_config.active_log) > plen + slen &&
@@ -333,9 +376,14 @@ esp_err_t config_resolve_active_log(const char *utc_timestamp,
         return ESP_OK;
     }
     /* First entry for these IDs: mint the file name from the UTC
-     * date the log started and persist it so later wakes append here. */
-    snprintf(s_config.active_log, sizeof(s_config.active_log), "%s-%.10s-%s.csv",
-             s_config.software_id, utc_timestamp, config_hardware_id());
+     * date the log started and persist it so later wakes append here.
+     * utc_timestamp is "YYYY-MM-DD HH:MM:SS"; the name uses the
+     * compact YYYYMMDD form, e.g. "SID_20261226_HID.csv". */
+    int year = atoi(utc_timestamp);
+    int mon = atoi(utc_timestamp + 5);
+    int day = atoi(utc_timestamp + 8);
+    snprintf(s_config.active_log, sizeof(s_config.active_log), "%s_%04d%02d%02d_%s.csv",
+             s_config.software_id, year, mon, day, config_hardware_id());
     if (config_save() != ESP_OK) {
         ESP_LOGW(TAG, "Could not persist new active_log '%s' (will re-mint next wake)",
                  s_config.active_log);

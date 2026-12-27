@@ -1,0 +1,6 @@
+# The ESP32-C3 Super Mini has no external UART chip: the native USB
+# port is the USB Serial/JTAG controller. It must be the PRIMARY
+# console, not just the secondary output -- with UART0 as primary,
+# stdin reads only on GPIO 20/21 (unconnected) and fgets() in the
+# serial time-set prompt returns immediately instead of blocking.
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y

@@ -22,11 +22,16 @@ typedef struct {
      * UTC. Unknown names fall back to UTC. */
     char timezone[TIMEZONE_MAX_LEN + 1];
     /* Basename of the currently active log file (e.g.
-     * "BIRDHOUSE-01-2026-12-26-ESP32C3-A1B2....csv"), or "" if no
+     * "BIRDHOUSE-01_20261226_ESP32C3-A1B2....csv"), or "" if no
      * log has started yet. Persisted in config.json so the same
      * file is reused across reboots/deep sleep until the IDs change.
-     * The date is the UTC date of the first entry. */
+     * The date is the UTC date of the first entry, YYYYMMDD. */
     char active_log[ACTIVE_LOG_MAX_LEN + 1];
+    /* When true, the serial time-set prompt blocks at boot until a
+     * time is entered (or 'q' to skip). A successful set clears this
+     * flag and persists the change, so later boots skip the prompt.
+     * Set it true in config.json to request a resync. Default false. */
+    bool wait_for_time_sync;
 } app_config_t;
 
 /* Loads /sdcard/config.json into memory. If the file is missing,
@@ -60,15 +65,25 @@ const char *config_hardware_id(void);
 const char *config_software_version(void);
 
 /* Writes the three extensionless identity files in the SD root --
- * named by software ID, hardware ID, and software version -- only
- * if missing or their content differs. Contents are the ID/version
- * string plus a newline. Must be called after config_load(). */
+ * named "_<software ID>", "_<hardware ID>", and "_<version>"
+ * (the "_" prefix sorts ahead of config.json and logs/ in an
+ * alphabetical listing) -- only if missing or their content differs.
+ * Contents are the ID/version string plus a newline. Must be called
+ * after config_load(). */
 esp_err_t config_ensure_identity_files(void);
+
+/* Current value of wait_for_time_sync. */
+bool config_wait_for_time_sync(void);
+
+/* Sets wait_for_time_sync and persists the config. Returns the
+ * config_save() result; on failure the flag is still updated in
+ * RAM but will revert from config.json on the next boot. */
+esp_err_t config_set_wait_for_time_sync(bool wait);
 
 /* Resolves the full path of the log file to append to for an entry
  * whose UTC timestamp is `utc_timestamp` ("YYYY-MM-DD HH:MM:SS").
  * Reuses config.active_log if it still matches the current software
- * and hardware IDs; otherwise mints "SID-YYYY-MM-DD-HID.csv" from
+ * and hardware IDs; otherwise mints "SID_YYYYMMDD_HID.csv" from
  * the UTC date, persists it as active_log, and returns its path
  * under /sdcard/logs/. An unusable timestamp yields
  * /sdcard/logs/nodate.csv and is NOT persisted. */

@@ -1,4 +1,6 @@
 #include <stdio.h>
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "esp_log.h"
 #include "hardware_config.h"
 #include "power_management.h"
@@ -10,12 +12,45 @@
 static const char *TAG = "MAIN";
 
 #if SERIAL_TIME_PROMPT_ENABLED
+/* Read one line from the USB Serial/JTAG console, retrying on
+ * spurious EOF. The first read after a reset can return EOF (or a
+ * garbage byte from the reset) instead of blocking; fgets() then
+ * made the prompt skip itself in ~10 ms. getchar() EOF is
+ * transient here, so keep waiting until a newline arrives. */
+static bool read_line_blocking(char *out, size_t out_size) {
+    size_t n = 0;
+    for (;;) {
+        int c = getchar();
+        if (c == EOF) {
+            vTaskDelay(pdMS_TO_TICKS(10));
+            continue;
+        }
+        if (c == '\n') {
+            out[n] = '\0';
+            return true;
+        }
+        if (c == '\r' || n + 1 >= out_size) {
+            continue;
+        }
+        out[n++] = (char)c;
+    }
+}
+
 /* Interactive RTC set over the serial terminal. The prompt stays
  * up (no timeout) and re-prompts on bad input, so there is always
  * enough time to type. Entry is LOCAL time (config timezone, DST
  * applied by mktime); the DS3231 is stored in UTC. */
 static void maybe_set_time_from_serial(void) {
     if (ds3231_get_bus_handle() == NULL) return; /* RTC not up */
+    if (!config_wait_for_time_sync()) {
+        ESP_LOGI(TAG, "wait_for_time_sync=false; skipping time prompt");
+        return;
+    }
+    ESP_LOGI(TAG, "wait_for_time_sync=true; waiting for time update");
+    /* stdin is the native USB Serial/JTAG console (see
+     * sdkconfig.defaults), so fgets() blocks until the user types.
+     * (With the console on UART0 this read returned immediately,
+     * making the prompt skip itself in ~20 ms.) */
     for (;;) {
         struct tm utc_tm;
         if (ds3231_get_time(&utc_tm) == ESP_OK) {
@@ -31,7 +66,7 @@ static void maybe_set_time_from_serial(void) {
         printf("[Time] Type 't YYYY-MM-DD HH:MM:SS' (local) or 'q' to skip: ");
         fflush(stdout);
         char line[64];
-        if (fgets(line, sizeof(line), stdin) == NULL) return;
+        (void)read_line_blocking(line, sizeof(line));
         if (line[0] == 'q' || line[0] == 'Q') {
             ESP_LOGI(TAG, "Time set skipped");
             return;
@@ -74,6 +109,11 @@ static void maybe_set_time_from_serial(void) {
         format_timestamp(&utc_out, utc_str, sizeof(utc_str));
         ESP_LOGI(TAG, "RTC set: local %04d-%02d-%02d %02d:%02d:%02d -> UTC %s",
                  year, mon, day, hour, min, sec, utc_str);
+        /* Flip the request off and persist it, so later boots skip
+         * the prompt. 'q'/bad input above leave the flag set. */
+        if (config_set_wait_for_time_sync(false) == ESP_OK) {
+            ESP_LOGI(TAG, "wait_for_time_sync cleared in config.json");
+        }
         return;
     }
 }
