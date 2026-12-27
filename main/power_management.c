@@ -1,0 +1,176 @@
+#include "power_management.h"
+#include "hardware_config.h"
+#include "driver/gpio.h"
+#include "esp_adc/adc_oneshot.h"
+#if ADC_CALI_LINE_FITTING_SUPPORTED
+#include "esp_adc/adc_cali_scheme.h"
+#include "esp_adc/adc_cali.h"
+#endif
+#include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+
+static const char *TAG = "POWER_MGMT";
+
+/* GPIO 0 is ADC1 channel 0 on ESP32-C3. ESP32-C3 only supports
+ * ADC_ATTEN_DB_12 for the wide range (~0-3.1 V). */
+static adc_oneshot_unit_handle_t s_adc_handle;
+#if ADC_CALI_LINE_FITTING_SUPPORTED
+static adc_cali_handle_t s_cali_handle;
+#endif
+
+esp_err_t power_mgmt_init(void) {
+    esp_err_t ret;
+
+    gpio_config_t io_conf = {
+        .pin_bit_mask = (1ULL << GPIO_LOAD_RAIL_PIN),
+        .mode = GPIO_MODE_OUTPUT,
+        .pull_up_en = GPIO_PULLUP_DISABLE,
+        .pull_down_en = GPIO_PULLDOWN_DISABLE,
+        .intr_type = GPIO_INTR_DISABLE,
+    };
+    ret = gpio_config(&io_conf);
+    if (ret != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to configure GPIO %d: %s", GPIO_LOAD_RAIL_PIN, esp_err_to_name(ret));
+        return ret;
+    }
+    gpio_set_level(GPIO_LOAD_RAIL_PIN, 0); /* Default: load rail OFF */
+
+    /* Drop the rail pins to high-Z with no pull-ups first thing, to
+     * minimise the window after reset where strapping-pin defaults
+     * (GPIO9 weak pull-up) are still in effect. */
+    esp_err_t safe_ret = power_rail_safe_state();
+    if (safe_ret != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to enter safe state: %s", esp_err_to_name(safe_ret));
+        return safe_ret;
+    }
+
+    adc_oneshot_unit_init_cfg_t unit_cfg = {
+        .unit_id = ADC_UNIT_1,
+        .ulp_mode = ADC_ULP_MODE_DISABLE,
+    };
+    ret = adc_oneshot_new_unit(&unit_cfg, &s_adc_handle);
+    if (ret != ESP_OK) {
+        ESP_LOGE(TAG, "adc_oneshot_new_unit failed: %s", esp_err_to_name(ret));
+        return ret;
+    }
+
+    adc_oneshot_chan_cfg_t chan_cfg = {
+        .atten = ADC_ATTEN_DB_12,
+        .bitwidth = ADC_BITWIDTH_12,
+    };
+    ret = adc_oneshot_config_channel(s_adc_handle, ADC_CHANNEL_0, &chan_cfg);
+    if (ret != ESP_OK) {
+        ESP_LOGE(TAG, "adc_oneshot_config_channel failed: %s", esp_err_to_name(ret));
+        return ret;
+    }
+
+#if ADC_CALI_LINE_FITTING_SUPPORTED
+    adc_cali_line_fitting_config_t cali_cfg = {
+        .unit_id = ADC_UNIT_1,
+        .atten = ADC_ATTEN_DB_12,
+        .bitwidth = ADC_BITWIDTH_12,
+    };
+    ret = adc_cali_create_scheme_line_fitting(&cali_cfg, &s_cali_handle);
+    if (ret != ESP_OK) {
+        ESP_LOGW(TAG, "Line-fitting calibration unavailable (%s); falling back to uncalibrated conversion",
+                 esp_err_to_name(ret));
+        s_cali_handle = NULL;
+    }
+#endif
+    return ESP_OK;
+}
+
+esp_err_t power_rail_on(void) {
+    ESP_LOGI(TAG, "Powering on Load Rail...");
+    gpio_set_level(GPIO_LOAD_RAIL_PIN, 1);
+    vTaskDelay(pdMS_TO_TICKS(LOAD_RAIL_STABILIZATION_MS));
+    return ESP_OK;
+}
+
+esp_err_t power_rail_off(void) {
+    ESP_LOGI(TAG, "Powering off Load Rail...");
+    gpio_set_level(GPIO_LOAD_RAIL_PIN, 0);
+    /* Rail is now unpowered: drop the signal pins to high-Z with no
+     * pull-ups so nothing can back-feed current into the dead rail. */
+    esp_err_t ret = power_rail_safe_state();
+    if (ret != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to enter safe state: %s", esp_err_to_name(ret));
+    }
+    return ret;
+}
+
+esp_err_t power_rail_safe_state(void) {
+    static const gpio_num_t rail_pins[] = {
+        GPIO_SD_MOSI_PIN, GPIO_SD_MISO_PIN, GPIO_SD_SCK_PIN, GPIO_SD_CS_PIN,
+        GPIO_I2C_SDA_PIN, GPIO_I2C_SCL_PIN,
+        /* Unused strapping pins: keep them high-Z with no pull-ups too,
+         * so a stray wire to the old I2C wiring cannot affect boot. */
+        GPIO_LEGACY_I2C_SDA_PIN, GPIO_LEGACY_I2C_SCL_PIN,
+    };
+    uint64_t mask = 0;
+    for (size_t i = 0; i < sizeof(rail_pins) / sizeof(rail_pins[0]); i++) {
+        mask |= (1ULL << rail_pins[i]);
+    }
+    gpio_config_t io_conf = {
+        .pin_bit_mask = mask,
+        .mode = GPIO_MODE_INPUT, /* high-Z: no driving, no pull-ups */
+        .pull_up_en = GPIO_PULLUP_DISABLE,
+        .pull_down_en = GPIO_PULLDOWN_DISABLE,
+        .intr_type = GPIO_INTR_DISABLE,
+    };
+    esp_err_t ret = gpio_config(&io_conf);
+    if (ret != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to configure rail pins safe state: %s", esp_err_to_name(ret));
+        return ret;
+    }
+    /* Belt and braces: explicit per-pin disables in case a driver left
+     * a pull enabled on any of these pins. */
+    for (size_t i = 0; i < sizeof(rail_pins) / sizeof(rail_pins[0]); i++) {
+        gpio_pullup_dis(rail_pins[i]);
+        gpio_pulldown_dis(rail_pins[i]);
+    }
+    /* Readback for diagnosis: with no pull-ups and no external source
+     * these should read 0 (or float). A 1 here means something is still
+     * driving/pulling the line up. */
+    ESP_LOGI(TAG, "Safe state levels: MOSI=%d MISO=%d SCK=%d CS=%d SDA=%d SCL=%d",
+             gpio_get_level(GPIO_SD_MOSI_PIN), gpio_get_level(GPIO_SD_MISO_PIN),
+             gpio_get_level(GPIO_SD_SCK_PIN), gpio_get_level(GPIO_SD_CS_PIN),
+             gpio_get_level(GPIO_I2C_SDA_PIN), gpio_get_level(GPIO_I2C_SCL_PIN));
+    return ESP_OK;
+}
+
+float read_battery_voltage(void) {
+    if (s_adc_handle == NULL) {
+        ESP_LOGE(TAG, "ADC not initialized");
+        return 0.0f;
+    }
+
+    int raw = 0;
+    esp_err_t ret = adc_oneshot_read(s_adc_handle, ADC_CHANNEL_0, &raw);
+    if (ret != ESP_OK) {
+        ESP_LOGE(TAG, "adc_oneshot_read failed: %s", esp_err_to_name(ret));
+        return 0.0f;
+    }
+
+    float voltage_adc;
+#if ADC_CALI_LINE_FITTING_SUPPORTED
+    if (s_cali_handle != NULL) {
+        int millivolts = 0;
+        ret = adc_cali_raw_to_voltage(s_cali_handle, raw, &millivolts);
+        if (ret != ESP_OK) {
+            ESP_LOGW(TAG, "Calibration conversion failed (%s); using raw value", esp_err_to_name(ret));
+            voltage_adc = (raw * 3.3f) / 4095.0f;
+        } else {
+            voltage_adc = millivolts / 1000.0f;
+        }
+    } else
+#endif
+    {
+        voltage_adc = (raw * 3.3f) / 4095.0f;
+    }
+
+    float battery_voltage = voltage_adc * BATTERY_DIVIDER_RATIO;
+    ESP_LOGI(TAG, "ADC raw: %d, pin: %.2f V, battery: %.2f V", raw, voltage_adc, battery_voltage);
+    return battery_voltage;
+}

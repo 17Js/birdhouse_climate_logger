@@ -1,0 +1,52 @@
+#ifndef HARDWARE_CONFIG_H
+#define HARDWARE_CONFIG_H
+
+/* --- GPIO Pin Mapping --- */
+
+// ADC1 (High Quality)
+#define GPIO_BATTERY_MONITOR_PIN    0
+
+// SPI (SD Card - Native Hardware SPI)
+#define GPIO_SD_MOSI_PIN            2
+#define GPIO_SD_SCK_PIN             6
+#define GPIO_SD_MISO_PIN            7
+#define GPIO_SD_CS_PIN              10
+
+// Power Management (Load Rail)
+#define GPIO_LOAD_RAIL_PIN          5
+
+// I2C Bus (SHT41, BME280, DS3231)
+// NOTE: deliberately NOT GPIO 8/9. GPIO 2/8/9 are ESP32-C3 strapping
+// pins sampled at reset (before app_main() runs) to select boot mode.
+// The DS3231 module's passive 14k pull-downs to GND hold SDA/SCL low
+// while the load rail is off, so boot:0x0 (USB_BOOT / download mode)
+// and the app never starts -- regardless of internal pull-up settings.
+// GPIO 1 and 3 are free, non-strapping ADC1 pins. Rewire SDA->GPIO1,
+// SCL->GPIO3. The 14k pull-downs then only affect I2C high-level
+// voltage (see rtc_manager.c), not boot.
+#define GPIO_I2C_SCL_PIN            3
+#define GPIO_I2C_SDA_PIN            1
+
+/* Legacy I2C pins, now unused -- left high-Z in power_rail_safe_state(). */
+#define GPIO_LEGACY_I2C_SCL_PIN     8
+#define GPIO_LEGACY_I2C_SDA_PIN     9
+
+/* --- Sensor Configuration --- */
+
+// Battery Monitor Voltage Divider
+// R1 (Top) = 100k, R2 (Bottom) = 68k
+#define BATTERY_DIVIDER_RATIO       ((100.0f + 68.0f) / 68.0f)
+
+/* --- Timing & Delay --- */
+
+#define LOAD_RAIL_STABILIZATION_MS  100
+#define DEEP_SLEEP_DURATION_SEC     60 // Default interval (fallback if config.json is missing/invalid)
+
+/* Serial time-set prompt: after RTC init, before data capture, the
+ * device waits at a terminal prompt for 't YYYY-MM-DD HH:MM:SS' or
+ * 'q' to skip. Useful while deep sleep is simulated. MUST be set to
+ * 0 before real deep-sleep deployment, or every wake would block
+ * waiting for a human at the terminal. */
+#define SERIAL_TIME_PROMPT_ENABLED 1
+
+#endif // HARDWARE_CONFIG_H

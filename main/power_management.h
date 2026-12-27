@@ -1,0 +1,47 @@
+#ifndef POWER_MANAGEMENT_H
+#define POWER_MANAGEMENT_H
+
+#include "esp_err.h"
+
+/**
+ * @brief Initializes the power management GPIOs.
+ * 
+ * @return esp_err_t ESP_OK on success, error code otherwise.
+ */
+esp_err_t power_mgmt_init(void);
+
+/**
+ * @brief Powers on the Load Rail (GPIO 5 HIGH).
+ * 
+ * @return esp_err_t ESP_OK on success, error code otherwise.
+ */
+esp_err_t power_rail_on(void);
+
+/**
+ * @brief Powers off the Load Rail (GPIO 5 LOW).
+ * 
+ * @return esp_err_t ESP_OK on success, error code otherwise.
+ */
+esp_err_t power_rail_off(void);
+
+/**
+ * @brief Puts every load-rail pin (SPI + I2C) into a high-impedance
+ * input state with internal pull-ups/pull-downs disabled.
+ *
+ * Call while the load rail is OFF (at init and after power_rail_off) so
+ * the ESP32-C3 cannot back-feed the unpowered SD card / sensors through
+ * its pull-ups or by driving MOSI/SCK high. The bus drivers reconfigure
+ * these pins when the rail is powered on.
+ *
+ * @return esp_err_t ESP_OK on success, error code otherwise.
+ */
+esp_err_t power_rail_safe_state(void);
+
+/**
+ * @brief Reads the battery voltage via ADC.
+ * 
+ * @return float The measured voltage in Volts.
+ */
+float read_battery_voltage(void);
+
+#endif // POWER_MANAGEMENT_H

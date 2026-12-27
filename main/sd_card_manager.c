@@ -1,0 +1,132 @@
+#include "sd_card_manager.h"
+#include "config_manager.h"
+#include "hardware_config.h"
+#include "esp_log.h"
+#include "esp_vfs_fat.h"
+#include "driver/sdspi_host.h"
+#include "driver/spi_master.h"
+#include "driver/gpio.h"
+#include <stdio.h>
+#include <string.h>
+#include <errno.h>
+#include <sys/stat.h>
+
+static const char *TAG = "SD_CARD";
+
+static const char *MOUNT_POINT = "/sdcard";
+static const char *LOG_DIR = "/sdcard/logs";
+/* The log file name is SID-YYYY-MM-DD-HID.csv, minted from the
+ * date of the first entry and persisted as config.active_log by
+ * config_resolve_active_log(), so one file is reused across
+ * reboots/deep sleep until the software or hardware ID changes. */
+
+static sdmmc_card_t *s_card;
+
+/* Sole owner of the SPI bus. The SD driver attaches its own device via
+ * esp_vfs_fat_sdspi_mount(), so this module must NOT add an SPI device
+ * itself (and sensor_manager.c must not initialize the bus either). */
+esp_err_t sd_card_init(void) {
+    esp_err_t ret;
+    ESP_LOGI(TAG, "Initializing SD card via SPI...");
+
+    spi_bus_config_t bus_cfg = {
+        .mosi_io_num = GPIO_SD_MOSI_PIN,
+        .miso_io_num = GPIO_SD_MISO_PIN,
+        .sclk_io_num = GPIO_SD_SCK_PIN,
+        .quadwp_io_num = GPIO_NUM_NC,
+        .quadhd_io_num = GPIO_NUM_NC,
+    };
+    ret = spi_bus_initialize(SPI2_HOST, &bus_cfg, SDSPI_DEFAULT_DMA);
+    if (ret != ESP_OK) {
+        ESP_LOGE(TAG, "spi_bus_initialize failed: %s", esp_err_to_name(ret));
+        return ret;
+    }
+
+    sdmmc_host_t host = SDSPI_HOST_DEFAULT();
+    sdspi_device_config_t slot = SDSPI_DEVICE_CONFIG_DEFAULT();
+    slot.gpio_cs = GPIO_SD_CS_PIN;
+
+    esp_vfs_fat_mount_config_t mount_cfg = {
+        .max_files = 4,
+        .format_if_mount_failed = false,
+        .allocation_unit_size = 16 * 1024,
+    };
+
+    ret = esp_vfs_fat_sdspi_mount(MOUNT_POINT, &host, &slot, &mount_cfg, &s_card);
+    if (ret != ESP_OK) {
+        ESP_LOGE(TAG, "esp_vfs_fat_sdspi_mount failed: %s", esp_err_to_name(ret));
+        spi_bus_free(SPI2_HOST);
+        return ret;
+    }
+
+    ESP_LOGI(TAG, "SD card mounted at %s (max freq %lu kHz)", MOUNT_POINT,
+             (unsigned long)s_card->max_freq_khz);
+    return ESP_OK;
+}
+
+esp_err_t sd_card_write_entry(const log_entry_t *entry) {
+    char log_path[256];
+    if (config_resolve_active_log(entry->timestamp, log_path, sizeof(log_path)) != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to resolve active log path");
+        return ESP_FAIL;
+    }
+    if (mkdir(LOG_DIR, 0777) != 0 && errno != EEXIST) {
+        ESP_LOGE(TAG, "Failed to create %s: errno %d", LOG_DIR, errno);
+        return ESP_FAIL;
+    }
+    FILE *f = fopen(log_path, "a");
+    if (f == NULL) {
+        ESP_LOGE(TAG, "Failed to open %s for writing", log_path);
+        return ESP_FAIL;
+    }
+
+    /* timestamp,sht41_temp,sht41_humidity,bme280_temp,bme280_humidity,bme280_pressure,battery_voltage */
+    int written = fprintf(f, "%s,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f\n",
+                          entry->timestamp,
+                          entry->sht41_temperature_c,
+                          entry->sht41_humidity_rh,
+                          entry->bme280_temperature_c,
+                          entry->bme280_humidity_rh,
+                          entry->bme280_pressure_hpa,
+                          entry->battery_voltage);
+    if (written < 0) {
+        ESP_LOGE(TAG, "Failed to write log entry");
+        fclose(f);
+        return ESP_FAIL;
+    }
+    /* Burst logging: commit and close on every entry so a deep-sleep /
+     * power cut cannot leave a half-written record behind. */
+    fflush(f);
+    fclose(f);
+    return ESP_OK;
+}
+
+esp_err_t sd_card_deinit(void) {
+    if (s_card == NULL) {
+        return ESP_OK; /* Never mounted */
+    }
+    ESP_LOGI(TAG, "Unmounting SD card...");
+    esp_err_t ret = esp_vfs_fat_sdcard_unmount(MOUNT_POINT, s_card);
+    s_card = NULL;
+    if (ret != ESP_OK) {
+        ESP_LOGE(TAG, "esp_vfs_fat_sdcard_unmount failed: %s", esp_err_to_name(ret));
+        return ret;
+    }
+    ret = spi_bus_free(SPI2_HOST);
+    if (ret != ESP_OK) {
+        ESP_LOGE(TAG, "spi_bus_free failed: %s", esp_err_to_name(ret));
+        return ret;
+    }
+    /* The SD-SPI driver's deinit_slot() already returns CS to a
+     * high-Z input with pull-ups off (re-configuring it here only
+     * triggers GPIO conflict warnings). Belt and braces: explicitly
+     * disable pull-ups/pull-downs on all four SPI lines. */
+    const gpio_num_t spi_pins[] = { GPIO_SD_MOSI_PIN, GPIO_SD_MISO_PIN,
+                                    GPIO_SD_SCK_PIN, GPIO_SD_CS_PIN };
+    for (size_t i = 0; i < sizeof(spi_pins) / sizeof(spi_pins[0]); i++) {
+        gpio_pullup_dis(spi_pins[i]);
+        gpio_pulldown_dis(spi_pins[i]);
+    }
+    ESP_LOGI(TAG, "SD card deinitialized.");
+    return ESP_OK;
+}
