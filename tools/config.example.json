@@ -7,6 +7,7 @@
   "sd_fail_hold_sec": 10,
   "log_level_serial": "info",
   "log_level_file": "warn",
-  "active_log_read_only": true,
-  "active_log": ""
+  "new_log_on_poweron": true,
+  "custom_log_name": "",
+  "active_log_READ_ONLY": ""
 }

@@ -6,6 +6,7 @@
 #include "driver/sdspi_host.h"
 #include "driver/spi_master.h"
 #include "driver/gpio.h"
+#include "esp_sleep.h"
 #include <stdio.h>
 #include <errno.h>
 #include <sys/stat.h>
@@ -14,10 +15,10 @@ static const char *TAG = "SD_CARD";
 
 static const char *MOUNT_POINT = "/sdcard";
 static const char *LOG_DIR = "/sdcard/logs";
-/* Log file is FID_v<version>_YYYYMMDD_HID.csv (firmware ID, firmware
- * version, and hardware ID embedding the MAC), minted from the UTC
- * date of the first entry and persisted as config.active_log, then
- * reused across reboots/deep sleep until any of those changes. */
+/* Log file naming (see config_resolve_active_log): a custom_log_name
+ * if set, else FID_v<version>_YYYYMMDD_HHMMSS_HID.csv -- minted on
+ * power-on (when new_log_on_poweron is set), appended to on
+ * deep-sleep timer wakes. */
 
 static sdmmc_card_t *s_card;
 
@@ -65,7 +66,11 @@ esp_err_t sd_card_init(void) {
 
 esp_err_t sd_card_write_entry(const log_entry_t *entry) {
     char log_path[256];
-    if (config_resolve_active_log(entry->timestamp_utc, log_path, sizeof(log_path)) != ESP_OK) {
+    /* A deep-sleep timer wake appends to the current log; any other
+     * wake (power-on, reset, ...) counts as a power-on and, when
+     * new_log_on_poweron is set, mints a new file. */
+    bool is_power_on = (esp_sleep_get_wakeup_causes() & (1ULL << ESP_SLEEP_WAKEUP_TIMER)) == 0;
+    if (config_resolve_active_log(entry->timestamp_utc, is_power_on, log_path, sizeof(log_path)) != ESP_OK) {
         ESP_LOGE(TAG, "Failed to resolve active log path");
         return ESP_FAIL;
     }

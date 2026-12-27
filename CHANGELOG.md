@@ -11,10 +11,14 @@ MINOR = new features, PATCH = bug fixes only.
   only (default `log_level_file: "warn"`). Separate from the data CSV.
 - Configurable verbosity: `log_level_serial` and `log_level_file`
   in `config.json` (`none`/`error`/`warn`/`info`/`debug`/`verbose`).
-- **New data-log file on every power-on**, named with the full UTC
-  timestamp (`FID_v<version>_YYYYMMDD_HHMMSS_<HID>.csv`). The
-  `active_log` field in `config.json` is now read-only/informational
-  (`"active_log_read_only": true`); editing it has no effect.
+- **New data-log file on power-on only** (deep-sleep timer wakes
+  append), named with the full UTC timestamp
+  (`FID_v<version>_YYYYMMDD_HHMMSS_<HID>.csv`). Controlled by
+  `new_log_on_poweron` (default `true`); `false` reuses the current
+  file on every wake. `active_log` was renamed to
+  `active_log_READ_ONLY` (editing it has no effect), and a new
+  `custom_log_name` field appends every wake to one user-named
+  file when non-blank.
 - Data CSVs now start with a header row, gain a `timestamp_fallback`
   column (1 when the RTC could not be read), and use one shared
   `-999.00` sentinel for every failed measurement, including the

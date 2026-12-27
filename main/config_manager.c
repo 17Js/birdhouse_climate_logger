@@ -46,6 +46,7 @@ static void config_set_defaults(void) {
     snprintf(s_config.firmware_id, sizeof(s_config.firmware_id), "%s", DEFAULT_FIRMWARE_ID);
     snprintf(s_config.timezone, sizeof(s_config.timezone), "%s", DEFAULT_TIMEZONE);
     s_config.sample_interval_min = DEEP_SLEEP_DURATION_MIN;
+    s_config.new_log_on_poweron = true;
     s_config.awake_hold_sec = 5; /* dev-friendly default: never sleep instantly on a fresh card */
     s_config.sd_fail_hold_sec = 10;
     snprintf(s_config.log_level_serial, sizeof(s_config.log_level_serial), "info");
@@ -131,6 +132,10 @@ double config_sample_interval_min(void) {
 
 uint32_t config_awake_hold_sec(void) {
     return s_config.awake_hold_sec;
+}
+
+bool config_new_log_on_poweron(void) {
+    return s_config.new_log_on_poweron;
 }
 
 uint32_t config_sd_fail_hold_sec(void) {
@@ -270,10 +275,11 @@ esp_err_t config_save(void) {
             (unsigned int)s_config.awake_hold_sec,
             (unsigned int)s_config.sd_fail_hold_sec,
             s_config.log_level_serial, s_config.log_level_file);
-    fprintf(f, ",\n  \"active_log_read_only\": true,\n  \"active_log\": \"%s\"", s_config.active_log);
-    /* active_log is firmware-managed and read-only: it records the
-     * most recent log file, but a new file is minted every power-on
-     * and editing this value by hand has no effect. */
+    fprintf(f, ",\n  \"new_log_on_poweron\": %s,\n  \"custom_log_name\": \"%s\",\n  \"active_log_READ_ONLY\": \"%s\"", s_config.new_log_on_poweron ? "true" : "false", s_config.custom_log_name, s_config.active_log_read_only);
+    /* active_log_READ_ONLY is firmware-managed: it records the
+     * current log file, but editing it by hand has no effect --
+     * files are minted/reused per new_log_on_poweron and
+     * custom_log_name. */
     fprintf(f, "\n}\n");
     fflush(f);
     fclose(f);
@@ -355,8 +361,22 @@ esp_err_t config_load(void) {
         snprintf(s_config.timezone, sizeof(s_config.timezone), "%s", tz);
     }
     char alog[ACTIVE_LOG_MAX_LEN + 1];
-    if (json_get_string(buf, "active_log", alog, sizeof(alog))) {
-        snprintf(s_config.active_log, sizeof(s_config.active_log), "%s", alog);
+    /* Current name first, legacy "active_log" as a load-only alias. */
+    if (json_get_string(buf, "active_log_READ_ONLY", alog, sizeof(alog)) ||
+        json_get_string(buf, "active_log", alog, sizeof(alog))) {
+        snprintf(s_config.active_log_read_only, sizeof(s_config.active_log_read_only), "%s", alog);
+    }
+    bool nlp = true;
+    if (json_get_bool(buf, "new_log_on_poweron", &nlp)) {
+        s_config.new_log_on_poweron = nlp;
+    }
+    char cln[ACTIVE_LOG_MAX_LEN + 1];
+    if (json_get_string(buf, "custom_log_name", cln, sizeof(cln))) {
+        if (cln[0] != '\0' && firmware_id_is_valid(cln)) {
+            snprintf(s_config.custom_log_name, sizeof(s_config.custom_log_name), "%s", cln);
+        } else if (cln[0] != '\0') {
+            ESP_LOGW(TAG, "Invalid custom_log_name '%s' (path separators/illegal chars); ignoring it", cln);
+        }
     }
     bool wait_sync = false;
     if (json_get_bool(buf, "wait_for_time_sync", &wait_sync)) {
@@ -401,7 +421,7 @@ esp_err_t config_load(void) {
              s_config.firmware_id, s_config.sample_interval_min,
              s_config.timezone, s_config.wait_for_time_sync ? "true" : "false",
              (unsigned int)s_config.awake_hold_sec,
-             s_config.active_log[0] ? " active_log=" : "", s_config.active_log);
+             s_config.active_log_read_only[0] ? " active_log_READ_ONLY=" : "", s_config.active_log_read_only);
     config_apply_timezone();
     config_apply_log_levels();
     return ESP_OK;
@@ -516,11 +536,52 @@ esp_err_t config_ensure_identity_files(void) {
     return ret;
 }
 
-esp_err_t config_resolve_active_log(const char *utc_timestamp,
+/* True if active_log_read_only still belongs to the current
+ * firmware ID, version and hardware ID (which embeds the MAC):
+ * "FID_v<version>_YYYYMMDD_HHMMSS_HID.csv". A custom_log_name
+ * file also counts as current (it is the same name every wake). */
+static bool active_log_matches_current_ids(void) {
+    if (s_config.custom_log_name[0] != '\0') {
+        return strcmp(s_config.active_log_read_only, s_config.custom_log_name) == 0;
+    }
+    const char *hid = config_hardware_id();
+    const char *ver = config_firmware_version();
+    char prefix[FIRMWARE_ID_MAX_LEN + 2 + 32];
+    char suffix[24 + 6];
+    snprintf(prefix, sizeof(prefix), "%s_v%s_", s_config.firmware_id, ver);
+    snprintf(suffix, sizeof(suffix), "_%s.csv", hid);
+    size_t plen = strlen(prefix), slen = strlen(suffix);
+    return s_config.active_log_read_only[0] != '\0' &&
+           strlen(s_config.active_log_read_only) > plen + slen &&
+           strncmp(s_config.active_log_read_only, prefix, plen) == 0 &&
+           strcmp(s_config.active_log_read_only + strlen(s_config.active_log_read_only) - slen, suffix) == 0;
+}
+
+esp_err_t config_resolve_active_log(const char *utc_timestamp, bool is_power_on,
                                     char *out_path, size_t out_size) {
     if (!s_loaded) {
         ESP_LOGE(TAG, "config_resolve_active_log called before config_load()");
         return ESP_ERR_INVALID_STATE;
+    }
+    /* A non-blank custom_log_name overrides everything: append to
+     * this one file, no regard for timestamps, IDs, or power state. */
+    if (s_config.custom_log_name[0] != '\0') {
+        if (strcmp(s_config.active_log_read_only, s_config.custom_log_name) != 0) {
+            snprintf(s_config.active_log_read_only, sizeof(s_config.active_log_read_only),
+                     "%s", s_config.custom_log_name);
+            if (config_save() != ESP_OK) {
+                ESP_LOGW(TAG, "Could not persist active_log_READ_ONLY '%s' (read-only, informational)",
+                         s_config.active_log_read_only);
+            }
+        }
+        snprintf(out_path, out_size, "/sdcard/logs/%s", s_config.custom_log_name);
+        return ESP_OK;
+    }
+    /* Deep-sleep timer wakes append to the current file (when the
+     * reuse rules allow it); only a power-on mints a new one. */
+    if ((!is_power_on || !s_config.new_log_on_poweron) && active_log_matches_current_ids()) {
+        snprintf(out_path, out_size, "/sdcard/logs/%s", s_config.active_log_read_only);
+        return ESP_OK;
     }
     if (!timestamp_is_valid_date(utc_timestamp) || strlen(utc_timestamp) < 19) {
         /* Fallback timestamp (1970-01-01 ...): still mint a unique
@@ -530,7 +591,8 @@ esp_err_t config_resolve_active_log(const char *utc_timestamp,
         snprintf(out_path, out_size, "/sdcard/logs/nodate_%s.csv", config_hardware_id());
         return ESP_OK;
     }
-    /* A brand-new file on every power-on. The full UTC timestamp
+    /* Mint a new file (power-on with new_log_on_poweron, or no
+     * current file to reuse). The full UTC timestamp
      * (YYYYMMDD_HHMMSS) makes the name unique across wakes on the
      * same day; a _1/_2 suffix disambiguates two wakes in the same
      * second. Format: FID_v<version>_YYYYMMDD_HHMMSS_HID.csv. */
@@ -558,12 +620,12 @@ esp_err_t config_resolve_active_log(const char *utc_timestamp,
         ESP_LOGE(TAG, "Log filename '%s' exceeds %d chars", candidate, ACTIVE_LOG_MAX_LEN);
         return ESP_FAIL;
     }
-    memcpy(s_config.active_log, candidate, strlen(candidate) + 1);
+    memcpy(s_config.active_log_read_only, candidate, strlen(candidate) + 1);
     if (config_save() != ESP_OK) {
-        ESP_LOGW(TAG, "Could not persist active_log '%s' (read-only, informational)",
-                 s_config.active_log);
+        ESP_LOGW(TAG, "Could not persist active_log_READ_ONLY '%s' (read-only, informational)",
+                 s_config.active_log_read_only);
     }
-    ESP_LOGI(TAG, "New log file (this power-on): %s", s_config.active_log);
-    snprintf(out_path, out_size, "/sdcard/logs/%s", s_config.active_log);
+    ESP_LOGI(TAG, "New log file: %s", s_config.active_log_read_only);
+    snprintf(out_path, out_size, "/sdcard/logs/%s", s_config.active_log_read_only);
     return ESP_OK;
 }

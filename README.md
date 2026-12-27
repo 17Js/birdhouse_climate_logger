@@ -120,17 +120,20 @@ makes them sort before `config.json` and `logs/`.
 
 ### Log files
 
-A **new log file on every power-on**, under `logs/`:
+A **new log file on every power-on** (deep-sleep timer wakes append to the current one), under `logs/`:
 
 ```
 <FIRMWARE_ID>_v<version>_YYYYMMDD_HHMMSS_<HARDWARE_ID>.csv
 ```
 
 `YYYYMMDD_HHMMSS` is the **UTC timestamp of the entry**, so files
-never collide across wakes on the same day. The most recent name is
-recorded in `config.json` as `active_log`, but it is **read-only and
-informational only** (`"active_log_read_only": true`) — editing it
-has no effect. A timestamp that cannot be parsed goes to
+never collide across power-ons on the same day. The current name is
+recorded in `config.json` as `active_log_READ_ONLY` — **read-only**,
+editing it has no effect. With `"new_log_on_poweron": false` the
+current file is reused on every wake (until the firmware ID,
+version, or hardware ID changes). A non-blank `"custom_log_name"`
+overrides all of this: every wake appends to that one file. A
+timestamp that cannot be parsed goes to
 `logs/nodate_<HARDWARE_ID>.csv`.
 
 ### Error log
@@ -180,8 +183,9 @@ log. Invalid or missing fields fall back to defaults.
   "sd_fail_hold_sec": 10,
   "log_level_serial": "info",
   "log_level_file": "warn",
-  "active_log_read_only": true,
-  "active_log": "HOMEKITCHEN-01_v1.4.0_20261227_060726_ESP32C3-10003BDCB594.csv"
+  "new_log_on_poweron": true,
+  "custom_log_name": "",
+  "active_log_READ_ONLY": "HOMEKITCHEN-01_v1.4.0_20261227_060726_ESP32C3-10003BDCB594.csv"
 }
 ```
 
@@ -195,8 +199,9 @@ log. Invalid or missing fields fall back to defaults.
 | `sd_fail_hold_sec` | number | `10` | Seconds to stay awake (USB up) after the SD card fails to mount (3 attempts, 2 s apart) before deep sleep. This is the fallback flashing window when there is no card to read the config from, so the built-in default of 10 applies even before any config loads. Clamped to `0`–`3600`. |
 | `log_level_serial` | string | `"info"` | Serial verbosity: `"none"`/`"error"`/`"warn"`/`"info"`/`"debug"`/`"verbose"`. |
 | `log_level_file` | string | `"warn"` | On-card error-log verbosity, same values. Cannot record levels above `log_level_serial`. |
-| `active_log_read_only` | bool | `true` | Marker only: `active_log` is firmware-managed. Editing `active_log` by hand has no effect. |
-| `active_log` | string | *(firmware-managed, read-only)* | Basename of the most recent log file. A new file is minted on every power-on regardless. |
+| `new_log_on_poweron` | bool | `true` | Mint a new log file on power-on (any non-timer wake, incl. reset); deep-sleep timer wakes append to the current file. `false` reuses the current file on every wake. Ignored when `custom_log_name` is non-blank. |
+| `custom_log_name` | string | `""` (blank) | Optional log filename (basename only, e.g. `"birdhouse.csv"`). Blank = auto-generated names. Non-blank overrides everything: every wake appends to this one file. Path separators and FAT-illegal characters make it ignored. |
+| `active_log_READ_ONLY` | string | *(firmware-managed)* | Basename of the current log file. **Read-only** — editing it by hand has no effect. |
 
 Built-in timezone names: `UTC`, `Etc/UTC`, `America/New_York`,
 `America/Chicago`, `America/Denver`, `America/Los_Angeles`,

@@ -24,13 +24,25 @@ typedef struct {
      * DST are derived from this; the DS3231 itself always stores
      * UTC. Unknown names fall back to UTC. */
     char timezone[TIMEZONE_MAX_LEN + 1];
-    /* Basename of the MOST RECENT log file written (informational
-     * only). A brand-new file is minted on every power-on, so this
-     * is never reused -- it only records what the last wake wrote.
-     * READ-ONLY: editing it by hand does nothing; do not hand-edit
-     * this field (see "active_log_read_only": true in config.json).
-     * Format: "FID_v<version>_YYYYMMDD_HHMMSS_HID.csv". */
-    char active_log[ACTIVE_LOG_MAX_LEN + 1];
+    /* Basename of the currently active log file (informational
+     * only). Written as "active_log_READ_ONLY" in config.json:
+     * editing it by hand does nothing -- the firmware mints or
+     * reuses files according to new_log_on_poweron / custom_log_name.
+     * Format (auto-generated): "FID_v<version>_YYYYMMDD_HHMMSS_HID.csv". */
+    char active_log_read_only[ACTIVE_LOG_MAX_LEN + 1];
+    /* When true (default), a brand-new log file is minted on every
+     * power-on (any non-timer wake, incl. reset) and deep-sleep
+     * timer wakes append to the existing file. When false, the
+     * current file is always reused until the firmware ID,
+     * version, or hardware ID changes. Ignored when
+     * custom_log_name is non-blank. */
+    bool new_log_on_poweron;
+    /* Optional user-chosen log filename (basename only, e.g.
+     * "birdhouse.csv"). Blank (default) = auto-generated names.
+     * Non-blank overrides everything: every wake appends to this
+     * one file, regardless of timestamps, IDs, or power-on state.
+     * Must not contain path separators or FAT-illegal characters. */
+    char custom_log_name[ACTIVE_LOG_MAX_LEN + 1];
     /* Serial (USB console) verbosity: "none"/"error"/"warn"/
      * "info"/"debug"/"verbose". Default "info". Applied by
      * config_apply_log_levels() after config_load(). */
@@ -126,13 +138,23 @@ esp_err_t config_set_wait_for_time_sync(bool wait);
 void config_apply_log_levels(void);
 
 /* Resolves the full path of the log file for an entry whose UTC
- * timestamp is `utc_timestamp` ("YYYY-MM-DD HH:MM:SS"). A NEW
- * file is minted on every call (i.e. every power-on):
+ * timestamp is `utc_timestamp` ("YYYY-MM-DD HH:MM:SS") and whether
+ * this wake was a power-on (non-timer wake) or a deep-sleep timer
+ * wake. Auto-generated names look like
  * "FID_v<version>_YYYYMMDD_HHMMSS_HID.csv" under /sdcard/logs/.
- * The name is recorded in config.active_log (read-only, informational)
- * and persisted best-effort. An unusable timestamp yields
+ * Behaviour: a non-blank custom_log_name wins outright (append to
+ * /sdcard/logs/<custom_log_name>). Otherwise, if
+ * new_log_on_poweron is true and `is_power_on` is set (non-timer
+ * wake), mint a new timestamped file; otherwise reuse
+ * active_log_read_only if it still matches the current firmware
+ * ID, version, and hardware ID, minting a new one if it does not.
+ * The minted name is recorded in active_log_READ_ONLY and persisted
+ * best-effort. An unusable timestamp yields
  * /sdcard/logs/nodate_<HID>.csv. */
-esp_err_t config_resolve_active_log(const char *utc_timestamp,
+esp_err_t config_resolve_active_log(const char *utc_timestamp, bool is_power_on,
                                     char *out_path, size_t out_size);
+
+/* Whether a new log file is minted on power-on (config.new_log_on_poweron). */
+bool config_new_log_on_poweron(void);
 
 #endif // CONFIG_MANAGER_H
