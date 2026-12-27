@@ -126,10 +126,6 @@ uint32_t config_awake_hold_sec(void) {
     return s_config.awake_hold_sec;
 }
 
-bool config_freeze_after_rail_on(void) {
-    return s_config.freeze_after_rail_on;
-}
-
 bool config_wait_for_time_sync(void) {
     return s_config.wait_for_time_sync;
 }
@@ -230,11 +226,10 @@ esp_err_t config_save(void) {
         ESP_LOGE(TAG, "Failed to open %s for writing", tmp_path);
         return ESP_FAIL;
     }
-    fprintf(f, "{\n  \"firmware_id\": \"%s\",\n  \"sample_interval_min\": %g,\n  \"timezone\": \"%s\",\n  \"wait_for_time_sync\": %s,\n  \"awake_hold_sec\": %u,\n  \"freeze_after_rail_on\": %s",
+    fprintf(f, "{\n  \"firmware_id\": \"%s\",\n  \"sample_interval_min\": %g,\n  \"timezone\": \"%s\",\n  \"wait_for_time_sync\": %s,\n  \"awake_hold_sec\": %u",
             s_config.firmware_id, s_config.sample_interval_min,
             s_config.timezone, s_config.wait_for_time_sync ? "true" : "false",
-            (unsigned int)s_config.awake_hold_sec,
-            s_config.freeze_after_rail_on ? "true" : "false");
+            (unsigned int)s_config.awake_hold_sec);
     if (s_config.active_log[0] != '\0') {
         fprintf(f, ",\n  \"active_log\": \"%s\"", s_config.active_log);
     }
@@ -330,17 +325,12 @@ esp_err_t config_load(void) {
         else if (hold > 3600) s_config.awake_hold_sec = 3600;
         else s_config.awake_hold_sec = (uint32_t)hold;
     }
-    bool freeze = false;
-    if (json_get_bool(buf, "freeze_after_rail_on", &freeze)) {
-        s_config.freeze_after_rail_on = freeze;
-    }
 
     s_loaded = true;
-    ESP_LOGI(TAG, "Config loaded: firmware_id=%s sample_interval_min=%g timezone=%s wait_for_time_sync=%s awake_hold_sec=%u freeze_after_rail_on=%s%s%s",
+    ESP_LOGI(TAG, "Config loaded: firmware_id=%s sample_interval_min=%g timezone=%s wait_for_time_sync=%s awake_hold_sec=%u%s%s",
              s_config.firmware_id, s_config.sample_interval_min,
              s_config.timezone, s_config.wait_for_time_sync ? "true" : "false",
              (unsigned int)s_config.awake_hold_sec,
-             s_config.freeze_after_rail_on ? "true" : "false",
              s_config.active_log[0] ? " active_log=" : "", s_config.active_log);
     config_apply_timezone();
     return ESP_OK;

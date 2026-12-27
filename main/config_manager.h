@@ -42,12 +42,6 @@ typedef struct {
      * programming window without racing the 15 s wake cycle.
      * Clamped to 0..3600 on load. */
     uint32_t awake_hold_sec;
-    /* Programming/debug freeze: after the load rail is switched on
-     * (LED lit) and config.json is loaded, block forever -- USB port
-     * up, rail on -- until the board is reset. No sensors are read
-     * and nothing is logged. Set true, reset the board, flash, then
-     * set it back to false. Default false. */
-    bool freeze_after_rail_on;
 } app_config_t;
 
 /* Loads /sdcard/config.json into memory. If the file is missing,
@@ -96,9 +90,6 @@ double config_sample_interval_min(void);
 
 /* Seconds to hold awake after each cycle (config.awake_hold_sec). */
 uint32_t config_awake_hold_sec(void);
-
-/* Freeze after the load rail is on (config.freeze_after_rail_on). */
-bool config_freeze_after_rail_on(void);
 
 /* Current value of wait_for_time_sync. */
 bool config_wait_for_time_sync(void);

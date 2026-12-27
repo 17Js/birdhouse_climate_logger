@@ -209,19 +209,6 @@ void app_main(void)
                  config_timezone_posix());
     }
 
-    // 3b. Programming/debug freeze: the load rail is already on
-    //     (LED lit) and config.json is loaded, so block here
-    //     indefinitely -- USB port up, rail on -- until reset.
-    //     No sensors are read and nothing is logged. Clear
-    //     "freeze_after_rail_on" in config.json to resume normally.
-    if (sd_ok && config_ok && config_freeze_after_rail_on()) {
-        ESP_LOGI(TAG, "freeze_after_rail_on=true: holding with load rail ON (LED lit). Reset to exit.");
-        fflush(stdout);
-        for (;;) {
-            vTaskDelay(pdMS_TO_TICKS(1000));
-        }
-    }
-
     // 4. Initialize RTC first: it owns the shared I2C bus, and the
     //    sensors add themselves to that bus in sensor_mgmt_init().
     if (ds3231_init() != ESP_OK) {
