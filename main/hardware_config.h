@@ -40,13 +40,6 @@
 /* --- Timing & Delay --- */
 
 #define LOAD_RAIL_STABILIZATION_MS  100
-#define DEEP_SLEEP_DURATION_SEC     60 // Default interval (fallback if config.json is missing/invalid)
-
-/* Serial time-set prompt: after RTC init, before data capture, the
- * device waits at a terminal prompt for 't YYYY-MM-DD HH:MM:SS' or
- * 'q' to skip. Useful while deep sleep is simulated. MUST be set to
- * 0 before real deep-sleep deployment, or every wake would block
- * waiting for a human at the terminal. */
-#define SERIAL_TIME_PROMPT_ENABLED 1
+#define DEEP_SLEEP_DURATION_SEC     60 // Default interval
 
 #endif // HARDWARE_CONFIG_H
