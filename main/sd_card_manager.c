@@ -14,13 +14,20 @@
 static const char *TAG = "SD_CARD";
 
 static const char *MOUNT_POINT = "/sdcard";
-static const char *LOG_DIR = "/sdcard/logs";
+/* Data CSVs live in /sdcard/data (error/warning logs are in
+ * /sdcard/logs, written by event_log.c). */
+static const char *DATA_DIR = "/sdcard/data";
 /* Log file naming (see config_resolve_active_log): a custom_log_name
  * if set, else FID_v<version>_YYYYMMDD_HHMMSS_HID.csv -- minted on
  * power-on (when new_log_on_poweron is set), appended to on
  * deep-sleep timer wakes. */
 
 static sdmmc_card_t *s_card;
+
+/* tools/analyze.py, embedded at build time (EMBED_TXTFILES in
+ * main/CMakeLists.txt). The linker exposes it as byte arrays. */
+extern const uint8_t _binary_analyze_py_start[] asm("_binary_analyze_py_start");
+extern const uint8_t _binary_analyze_py_end[] asm("_binary_analyze_py_end");
 
 /* Sole owner of the SPI bus. The SD driver attaches its own device via
  * esp_vfs_fat_sdspi_mount(), so this module must NOT add an SPI device
@@ -64,6 +71,52 @@ esp_err_t sd_card_init(void) {
     return ESP_OK;
 }
 
+bool sd_card_is_mounted(void) {
+    return s_card != NULL;
+}
+
+const sdmmc_card_t *sd_card_get_card(void) {
+    return s_card;
+}
+
+esp_err_t sd_card_ensure_analysis_script(void) {
+    const char *path = "/sdcard/data/analyze.py";
+    size_t embedded_len = (size_t)(_binary_analyze_py_end - _binary_analyze_py_start);
+    /* EMBED_TXTFILES appends a terminating NUL after the file bytes
+     * (so the symbol can be used as a C string). Writing it verbatim
+     * left a stray NUL at the end of the on-card copy, which Python
+     * rejected. Strip trailing NULs before comparing/writing. */
+    while (embedded_len > 0 && _binary_analyze_py_start[embedded_len - 1] == '\0') {
+        embedded_len--;
+    }
+    struct stat st;
+    if (stat(path, &st) == 0 && (size_t)st.st_size == embedded_len) {
+        FILE *f = fopen(path, "r");
+        if (f != NULL) {
+            bool same = true;
+            for (size_t i = 0; i < embedded_len; i++) {
+                if (fgetc(f) != _binary_analyze_py_start[i]) { same = false; break; }
+            }
+            fclose(f);
+            if (same) return ESP_OK; /* Already current: no SD wear */
+        }
+    }
+    FILE *f = fopen(path, "w");
+    if (f == NULL) {
+        ESP_LOGE(TAG, "Failed to open %s for writing (errno %d)", path, errno);
+        return ESP_FAIL;
+    }
+    size_t written = fwrite(_binary_analyze_py_start, 1, embedded_len, f);
+    if (written != embedded_len || fflush(f) != 0) {
+        ESP_LOGE(TAG, "Failed to write %s (%zu/%zu bytes)", path, written, embedded_len);
+        fclose(f);
+        return ESP_FAIL;
+    }
+    fclose(f);
+    ESP_LOGI(TAG, "Updated %s (%zu bytes)", path, embedded_len);
+    return ESP_OK;
+}
+
 esp_err_t sd_card_write_entry(const log_entry_t *entry) {
     char log_path[256];
     /* A deep-sleep timer wake appends to the current log; any other
@@ -74,9 +127,15 @@ esp_err_t sd_card_write_entry(const log_entry_t *entry) {
         ESP_LOGE(TAG, "Failed to resolve active log path");
         return ESP_FAIL;
     }
-    if (mkdir(LOG_DIR, 0777) != 0 && errno != EEXIST) {
-        ESP_LOGE(TAG, "Failed to create %s: errno %d", LOG_DIR, errno);
+    if (mkdir(DATA_DIR, 0777) != 0 && errno != EEXIST) {
+        ESP_LOGE(TAG, "Failed to create %s: errno %d", DATA_DIR, errno);
         return ESP_FAIL;
+    }
+    /* Drop a fresh copy of the analysis script next to the logs
+     * (no-op when already current). Failure here must not lose a
+     * sample, so only warn. */
+    if (sd_card_ensure_analysis_script() != ESP_OK) {
+        ESP_LOGW(TAG, "Could not update %s/analyze.py (continuing)", DATA_DIR);
     }
     /* Header goes in only when the file is new/empty: each file is
      * minted fresh per power-on, so this runs once per file. */

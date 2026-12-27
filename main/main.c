@@ -9,7 +9,9 @@
 #include "rtc_manager.h"
 #include "config_manager.h"
 #include "event_log.h"
+#include "debug_console.h"
 #include "esp_sleep.h"
+#include "driver/gpio.h"
 
 static const char *TAG = "MAIN";
 
@@ -187,6 +189,29 @@ void app_main(void)
         shutdown_and_sleep();
     }
 
+    // 1b. SD-write disable switch: checked as soon as possible,
+    //     BEFORE the load rail is powered. If it is on, no SD
+    //     transfer happens at all this cycle -- no mount, no data
+    //     CSV, no config/identity writes, and no error-log file
+    //     (event_log_init() never runs). The LED (GPIO 8, driven
+    //     directly by the ESP32, not the load rail) stays lit
+    //     through the awake_hold window, then the device sleeps
+    //     and re-checks the switch on the next wake.
+    ESP_LOGI(TAG, "SD-disable switch GPIO %d level = %d (%s)", GPIO_SD_DISABLE_PIN, gpio_get_level(GPIO_SD_DISABLE_PIN), sd_write_disabled() ? "DISABLED" : "enabled");
+    if (sd_write_disabled()) {
+        status_led_set(true);
+        ESP_LOGI(TAG, "SD writes disabled (GPIO %d high); LED on (GPIO %d readback=%d), skipping load rail / SD card", GPIO_SD_DISABLE_PIN, GPIO_STATUS_LED_PIN, gpio_get_level(GPIO_STATUS_LED_PIN));
+        fflush(stdout);
+        /* Config was never loaded in this path, so awake_hold_sec
+         * is still 0 and shutdown_and_sleep() would go straight to
+         * deep sleep -- the LED would flash for <1 s per wake and
+         * be easy to miss. Hold the LED (and the USB port) for a
+         * fixed 5 s so the state is visible and the board can be
+         * flashed while disabled. */
+        vTaskDelay(pdMS_TO_TICKS(5000));
+        shutdown_and_sleep();
+    }
+
     // 2. Power On Load Rail
     if (power_rail_on() != ESP_OK) {
         ESP_LOGE(TAG, "Failed to power on Load Rail!");
@@ -250,9 +275,12 @@ void app_main(void)
         ds3231_sync_system_time();
     }
 
-    /* Open this power-on's error log now that the system clock is
-     * synced from the RTC (filename timestamp) and config levels
-     * are applied. Events before this point were buffered in RAM. */
+    /* Install the error-log hook now that the system clock is
+     * synced from the RTC (so entry timestamps are real) and
+     * config levels are applied. No file is created yet -- the
+     * single /sdcard/logs/errors_v<version>_<HID>.log appears on the first
+     * qualifying event. Events before this point were buffered
+     * in RAM. */
     if (sd_ok && config_ok) {
         event_log_init();
     }
@@ -291,6 +319,14 @@ void app_main(void)
         }
     } else {
         ESP_LOGE(TAG, "Failed to read sensor data!");
+    }
+
+    /* 6b. Optional interactive debug console (config.debug_console):
+     * blocks with the SD card mounted and the load rail on until
+     * 'q', so the file tree/config can be inspected over USB
+     * without racing the sleep cycle. */
+    if (sd_ok && config_ok && config_debug_console()) {
+        debug_console_run();
     }
 
     // 7. Power down and deep sleep for the sample interval.

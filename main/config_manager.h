@@ -69,6 +69,17 @@ typedef struct {
      * so it defaults to 10 even before any config is loaded.
      * Clamped to 0..3600 on load. */
     uint32_t sd_fail_hold_sec;
+    /* When true (default false), after each sample the firmware
+     * blocks at an interactive serial debug console (ls/tree/cat/
+     * info/config/time) with the SD card still mounted and the
+     * load rail on, until 'q' is entered; then it shuts down as
+     * usual. Debugging aid only: it never sleeps until you quit. */
+    bool debug_console;
+    /* Size cap for the /sdcard/logs/errors_v<version>_<HID>.log file. When
+     * appending would exceed it, the old file is rotated to
+     * errors.log.1 (replacing any previous backup) and a fresh
+     * log starts. Default 65536 bytes. Clamped to 4096..1048576. */
+    uint32_t error_log_max_bytes;
 } app_config_t;
 
 /* Loads /sdcard/config.json into memory. If the file is missing,
@@ -121,6 +132,10 @@ uint32_t config_awake_hold_sec(void);
 /* Seconds to hold awake after an SD mount failure
  * (config.sd_fail_hold_sec; default 10, used even if the config
  * itself could not be loaded because there is no card). */
+/* Size cap (bytes) for the /sdcard/logs/errors_v<version>_<HID>.log file (default 65536,
+ * used even before config_load()). */
+uint32_t config_error_log_max_bytes(void);
+
 uint32_t config_sd_fail_hold_sec(void);
 
 /* Current value of wait_for_time_sync. */
@@ -141,18 +156,22 @@ void config_apply_log_levels(void);
  * timestamp is `utc_timestamp` ("YYYY-MM-DD HH:MM:SS") and whether
  * this wake was a power-on (non-timer wake) or a deep-sleep timer
  * wake. Auto-generated names look like
- * "FID_v<version>_YYYYMMDD_HHMMSS_HID.csv" under /sdcard/logs/.
+ * "FID_v<version>_YYYYMMDD_HHMMSS_HID.csv" under /sdcard/data/.
  * Behaviour: a non-blank custom_log_name wins outright (append to
- * /sdcard/logs/<custom_log_name>). Otherwise, if
+ * /sdcard/data/<custom_log_name>). Otherwise, if
  * new_log_on_poweron is true and `is_power_on` is set (non-timer
  * wake), mint a new timestamped file; otherwise reuse
  * active_log_read_only if it still matches the current firmware
  * ID, version, and hardware ID, minting a new one if it does not.
  * The minted name is recorded in active_log_READ_ONLY and persisted
  * best-effort. An unusable timestamp yields
- * /sdcard/logs/nodate_<HID>.csv. */
+ * /sdcard/data/nodate_<HID>.csv. */
 esp_err_t config_resolve_active_log(const char *utc_timestamp, bool is_power_on,
                                     char *out_path, size_t out_size);
+
+/* Whether the interactive serial debug console opens after each
+ * sample (config.debug_console). */
+bool config_debug_console(void);
 
 /* Whether a new log file is minted on power-on (config.new_log_on_poweron). */
 bool config_new_log_on_poweron(void);

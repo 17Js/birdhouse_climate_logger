@@ -27,9 +27,23 @@
 #define GPIO_I2C_SCL_PIN            3
 #define GPIO_I2C_SDA_PIN            1
 
-/* Legacy I2C pins, now unused -- left high-Z in power_rail_safe_state(). */
+/* Legacy I2C pins, now unused. GPIO 9 stays high-Z in
+ * power_rail_safe_state(); GPIO 8 is the Super Mini's onboard LED. */
 #define GPIO_LEGACY_I2C_SCL_PIN     8
 #define GPIO_LEGACY_I2C_SDA_PIN     9
+
+// SD-write disable switch (active HIGH, internal pull-down)
+// Connect this pin to 3.3 V to disable ALL SD-card writes
+// (data, config, error log, analyze.py). Leave it open (or
+// unconnected) to enable logging. The internal pull-down means
+// the open state draws ~0 current and defaults to enabled.
+#define GPIO_SD_DISABLE_PIN         4
+
+// Onboard LED (Super Mini, ACTIVE-LOW: low = on, high = off) --
+// lit while the SD-write disable switch is on. Driven directly
+// by the ESP32, not the load rail, so it works with the card
+// unpowered/removed.
+#define GPIO_STATUS_LED_PIN         8
 
 /* --- Sensor Configuration --- */
 

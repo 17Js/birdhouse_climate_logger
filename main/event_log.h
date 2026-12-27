@@ -6,11 +6,18 @@
 
 /* On-card error/warning log, separate from the data CSV.
  *
- * Logs live in /sdcard/logs/errors/, one file per power-on, named
- * "error_YYYYMMDD_HHMMSS_<HID>.txt" from the system clock (synced
- * from the DS3231 before event_log_init() is called). Only events at
- * or above the configured file level (default "warn") are written --
- * errors and important warnings, not routine lifecycle chatter.
+ * One file per firmware version + hardware ID, errors_v<version>_<HID>.log in /sdcard/logs/
+ * -- not one per power-on. It is created lazily on the first
+ * qualifying event (a clean boot leaves no empty file behind),
+ * appended to thereafter, and each entry is prefixed with a
+ * wall-clock timestamp (local time per the config timezone, or
+ * uptime before the system clock is synced from the RTC). When
+ * the file reaches config.error_log_max_bytes (default 65536) it
+ * is rotated to errors.log.1 (replacing any previous backup) and
+ * a fresh log starts, so it cannot grow without bound. Only
+ * events at or above the configured file level (default "warn")
+ * are written -- errors and important warnings, not routine
+ * lifecycle chatter.
  *
  * Implementation: event_log_init() installs an esp_log_set_vprintf()
  * hook that forwards the already-formatted ESP_LOG* line to the file
@@ -29,15 +36,14 @@
 void event_log_set_file_level(esp_log_level_t level);
 esp_log_level_t event_log_file_level(void);
 
-/* Open this power-on's error file and install the log hook.
- * Must be called after sd_card_init(), config_load() and a
- * ds3231_sync_system_time() (so the filename timestamp is real).
- * No-op (returns ESP_ERR_INVALID_STATE) if already initialised.
- * Returns ESP_FAIL if the file cannot be opened; logging continues
- * on serial only. */
+/* Install the log hook and flush any pre-init buffered events.
+ * Must be called after sd_card_init() and config_load(). No file
+ * is created by this call. No-op (returns ESP_ERR_INVALID_STATE)
+ * if already initialised. Returns ESP_FAIL if the logs directory
+ * cannot be created; logging continues on serial only. */
 esp_err_t event_log_init(void);
 
-/* Current error-file path ("" if not initialised). */
+/* Current error-file path. */
 const char *event_log_path(void);
 
 #endif // EVENT_LOG_H

@@ -37,6 +37,45 @@ esp_err_t power_mgmt_init(void) {
     }
     gpio_set_level(GPIO_LOAD_RAIL_PIN, 0); /* Default: load rail OFF */
 
+    /* SD-write disable input: active HIGH, internal pull-down.
+     * Open/unwired = 0 (logging enabled, ~0 current); jumpered to
+     * 3.3 V = 1 (all SD writes suppressed). Configured before the
+     * safe-state call below, which no longer touches these pins. */
+    gpio_config_t disable_conf = {
+        .pin_bit_mask = (1ULL << GPIO_SD_DISABLE_PIN),
+        .mode = GPIO_MODE_INPUT,
+        .pull_up_en = GPIO_PULLUP_DISABLE,
+        .pull_down_en = GPIO_PULLDOWN_ENABLE,
+        .intr_type = GPIO_INTR_DISABLE,
+    };
+    ret = gpio_config(&disable_conf);
+    if (ret != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to configure GPIO %d (SD disable): %s", GPIO_SD_DISABLE_PIN, esp_err_to_name(ret));
+        return ret;
+    }
+
+    /* Onboard LED (GPIO 8): output, default OFF. ACTIVE-LOW on
+     * this Super Mini (GPIO 8 low = LED on, high = off): LED anode
+     * to 3.3 V via a resistor, cathode to GPIO 8. Confirmed live:
+     * with GPIO 8 driven high the LED flashed only during init
+     * (driven low) and went dark once status_led_set(true) ran.
+     * Must be configured here, not in
+     * power_rail_safe_state(), which would force it back to a
+     * high-Z input. */
+    gpio_config_t led_conf = {
+        .pin_bit_mask = (1ULL << GPIO_STATUS_LED_PIN),
+        .mode = GPIO_MODE_OUTPUT,
+        .pull_up_en = GPIO_PULLUP_DISABLE,
+        .pull_down_en = GPIO_PULLDOWN_DISABLE,
+        .intr_type = GPIO_INTR_DISABLE,
+    };
+    ret = gpio_config(&led_conf);
+    if (ret != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to configure GPIO %d (status LED): %s", GPIO_STATUS_LED_PIN, esp_err_to_name(ret));
+        return ret;
+    }
+    gpio_set_level(GPIO_STATUS_LED_PIN, 1); /* active-low: HIGH = off */
+
     /* Drop the rail pins to high-Z with no pull-ups first thing, to
      * minimise the window after reset where strapping-pin defaults
      * (GPIO9 weak pull-up) are still in effect. */
@@ -82,6 +121,15 @@ esp_err_t power_mgmt_init(void) {
     return ESP_OK;
 }
 
+bool sd_write_disabled(void) {
+    return gpio_get_level(GPIO_SD_DISABLE_PIN) == 1;
+}
+
+void status_led_set(bool on) {
+    /* Active-low LED: drive LOW to light it, HIGH to turn it off. */
+    gpio_set_level(GPIO_STATUS_LED_PIN, on ? 0 : 1);
+}
+
 esp_err_t power_rail_on(void) {
     ESP_LOGI(TAG, "Powering on Load Rail...");
     gpio_set_level(GPIO_LOAD_RAIL_PIN, 1);
@@ -105,9 +153,10 @@ esp_err_t power_rail_safe_state(void) {
     static const gpio_num_t rail_pins[] = {
         GPIO_SD_MOSI_PIN, GPIO_SD_MISO_PIN, GPIO_SD_SCK_PIN, GPIO_SD_CS_PIN,
         GPIO_I2C_SDA_PIN, GPIO_I2C_SCL_PIN,
-        /* Unused strapping pins: keep them high-Z with no pull-ups too,
-         * so a stray wire to the old I2C wiring cannot affect boot. */
-        GPIO_LEGACY_I2C_SDA_PIN, GPIO_LEGACY_I2C_SCL_PIN,
+        /* Legacy I2C SDA (GPIO 9): keep it high-Z with no pull-ups
+         * too, so a stray wire to the old I2C wiring cannot affect
+         * boot. GPIO 8 is NOT here: it is the status LED output. */
+        GPIO_LEGACY_I2C_SDA_PIN,
     };
     uint64_t mask = 0;
     for (size_t i = 0; i < sizeof(rail_pins) / sizeof(rail_pins[0]); i++) {

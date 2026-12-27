@@ -36,7 +36,7 @@ been written by an LLM.
   interval, timezone, time-sync requests, and a programming hold window.
 - **Identity files** in the SD root identifying the firmware version,
   the chip (MAC), and the firmware ID, plus a new timestamped log
-  file per power-on and a separate `logs/errors/` error log.
+  file per power-on in `data/` and version-tagged error logs in `logs/`.
 - **Serial time setting** — set the RTC from the USB terminal, manually
   or with `tools/set_time.py`.
 
@@ -51,8 +51,11 @@ been written by an LLM.
 | 5 | MOSFET gate | Controls the switched "load rail" |
 | 6 | SPI SCK (SD card) | Native hardware SPI |
 | 7 | SPI MISO (SD card) | Native hardware SPI |
-| 10 | SPI CS (SD card) | Native hardware SPI |
-| 8, 9 | *Unused* | Legacy I2C pins; left high-Z. Do not use for I2C — GPIO 2/8/9 are strapping pins sampled at reset, before firmware runs. |
+| 4 | SD-write disable switch | Active HIGH, internal pull-down: jumper to 3.3 V to suppress all SD writes. Open/unwired = enabled (draws ~0 current). Checked before the load rail powers on, every wake. |
+| 8 | Status LED (onboard) | Lit while the SD-write disable switch is on. Driven directly by the ESP32, not the load rail. |
+| 9 | *Unused* | Legacy I2C SDA; left high-Z. Do not use for I2C — GPIO 2/8/9 are strapping pins sampled at reset, before firmware runs. |
+
+**Disabling SD writes:** connect GPIO 4 to 3.3 V (a switch or jumper). On the next wake the firmware lights the onboard LED, skips the load rail and the SD card entirely — no data, config, identity, `analyze.py`, or error-log writes — and deep-sleeps for the sample interval, re-checking the switch each wake. This is the safe way to remove or power-cycle the card. Remove the connection and logging resumes on the next wake, no power cycle needed.
 
 Other hardware facts the firmware relies on:
 
@@ -99,9 +102,11 @@ firmware writes a default `config.json` if none exists.
 ├── _MAC_10003BDCB594
 ├── _Card_ID_HOMEKITCHEN-01
 ├── config.json
+├── data/
+│   ├── HOMEKITCHEN-01_v1.4.0_20261227_060726_ESP32C3-10003BDCB594.csv  (one per power-on)
+│   └── analyze.py            on-card copy of tools/analyze.py
 └── logs/
-    ├── HOMEKITCHEN-01_v1.4.0_20261227_060726_ESP32C3-10003BDCB594.csv  (one per power-on)
-    └── errors/               error/warning log (one per power-on)
+    └── errors_v1.5.0_ESP32C3-10003BDCB594.log  error/warning log (created on first error)
 ```
 
 ### Identity files (SD root)
@@ -116,11 +121,11 @@ Written only when missing or changed, so they don't wear the card:
 
 Stale `_`-prefixed files from a previous firmware ID or
 version are deleted, except preserved `_MAC_*` files. The leading `_`
-makes them sort before `config.json` and `logs/`.
+makes them sort before `config.json`, `data/`, and `logs/`.
 
 ### Log files
 
-A **new log file on every power-on** (deep-sleep timer wakes append to the current one), under `logs/`:
+A **new log file on every power-on** (deep-sleep timer wakes append to the current one), under `data/`:
 
 ```
 <FIRMWARE_ID>_v<version>_YYYYMMDD_HHMMSS_<HARDWARE_ID>.csv
@@ -134,17 +139,23 @@ current file is reused on every wake (until the firmware ID,
 version, or hardware ID changes). A non-blank `"custom_log_name"`
 overrides all of this: every wake appends to that one file. A
 timestamp that cannot be parsed goes to
-`logs/nodate_<HARDWARE_ID>.csv`.
+`data/nodate_<HARDWARE_ID>.csv`.
 
 ### Error log
 
-Separate from the data CSVs, in `logs/errors/`, one file per
-power-on: `error_YYYYMMDD_HHMMSS_<HARDWARE_ID>.txt`. It contains
-only errors and important warnings (the `log_level_file` verbosity
-level, default `"warn"`) — routine lifecycle chatter stays on
-serial only. Events before the SD card is ready are buffered in RAM
-and flushed when the file opens; events with no SD card are dropped
-from the file (serial still shows them).
+Separate from the data CSVs, in `logs/`: one
+`errors_v<version>_<HARDWARE_ID>.log` per firmware version and
+board — a new firmware or a different board starts a fresh error
+log instead of appending to a stale one. It is created lazily on
+the first qualifying event (a clean boot leaves no empty file),
+each entry is prefixed with a wall-clock timestamp, and when it
+reaches `error_log_max_bytes` (default `65536`) it is rotated to
+`<name>.1` and a fresh log starts. It contains only errors and
+important warnings (the `log_level_file` verbosity level, default
+`"warn"`) — routine lifecycle chatter stays on serial only. Events
+before the SD card is ready are buffered in RAM and flushed when
+the hook is installed; events with no SD card are dropped from the
+file (serial still shows them).
 
 ### Log format
 
@@ -185,7 +196,8 @@ log. Invalid or missing fields fall back to defaults.
   "log_level_file": "warn",
   "new_log_on_poweron": true,
   "custom_log_name": "",
-  "active_log_READ_ONLY": "HOMEKITCHEN-01_v1.4.0_20261227_060726_ESP32C3-10003BDCB594.csv"
+  "active_log_READ_ONLY": "HOMEKITCHEN-01_v1.4.0_20261227_060726_ESP32C3-10003BDCB594.csv",
+  "debug_console": false
 }
 ```
 
@@ -202,6 +214,8 @@ log. Invalid or missing fields fall back to defaults.
 | `new_log_on_poweron` | bool | `true` | Mint a new log file on power-on (any non-timer wake, incl. reset); deep-sleep timer wakes append to the current file. `false` reuses the current file on every wake. Ignored when `custom_log_name` is non-blank. |
 | `custom_log_name` | string | `""` (blank) | Optional log filename (basename only, e.g. `"birdhouse.csv"`). Blank = auto-generated names. Non-blank overrides everything: every wake appends to this one file. Path separators and FAT-illegal characters make it ignored. |
 | `active_log_READ_ONLY` | string | *(firmware-managed)* | Basename of the current log file. **Read-only** — editing it by hand has no effect. |
+| `debug_console` | bool | `false` | When `true`, after each sample the firmware blocks at an interactive serial debug console (`ls`/`tree`/`cat`/`info`/`config`/`time`) with the SD card still mounted and the load rail on, until `q` is typed. See [Debug console](#debug-console). |
+| `error_log_max_bytes` | number | `65536` | Size cap for the `logs/errors_v<version>_<HARDWARE_ID>.log` file. At/above this size, the file is rotated to `<name>.1` (replacing any previous backup) and a fresh log starts. Clamped to `4096`–`1048576`. |
 
 Built-in timezone names: `UTC`, `Etc/UTC`, `America/New_York`,
 `America/Chicago`, `America/Denver`, `America/Los_Angeles`,
@@ -213,6 +227,86 @@ is passed through as-is.
 Legacy keys from older builds are still honoured on load only:
 `software_id` (renamed to `firmware_id`) and `sample_interval_sec`
 (converted to minutes). Saves always write the current names.
+
+## Debug console
+
+Set `"debug_console": true` in `config.json` and reset the board.
+After the sample is written, the firmware blocks at a serial prompt
+with the SD card still mounted and the load rail on, so you can
+inspect the card over USB instead of removing it. Type `q` to quit
+and return to the normal shutdown/deep-sleep path. It is read-only
+and confined to `/sdcard` (relative paths are relative to `/sdcard`).
+
+```
+debug> tree
+/sdcard
+  - _Card_ID_HOMEKITCHEN-01
+  - _Firmware_v1.4.0
+  - _MAC_10003BDCB594
+  - config.json
+  d data
+    - HOMEKITCHEN-01_v1.4.0_20261227_060726_ESP32C3-10003BDCB594.csv
+    - analyze.py
+  d logs
+    - errors_v<version>_<HARDWARE_ID>.log
+debug> cat config.json
+debug> info
+debug> time
+debug> q
+```
+
+| Command | Meaning |
+| :--- | :--- |
+| `ls [path]` | List a directory (default `/sdcard`), sorted by name, with sizes and modification times. |
+| `tree [path]` | Recursive listing (default `/sdcard`, max depth 4, 512 entries). |
+| `cat <path>` | Print a file, first 64 KiB only. |
+| `info` / `config` | Identity, active config values, wake cause, and SD state. |
+| `time` | Current UTC and local RTC time. |
+| `help` | Command list. |
+| `q` | Quit and go to deep sleep. |
+
+Note: the console blocks indefinitely until `q` (like the time-set
+prompt). If it is left open, the device never sleeps — set
+`debug_console` back to `false` when done, or just reset it.
+
+`tools/debug.py` drives the console from the host: it polls for the
+USB port, resets the board, waits for the console banner, and
+presents a local menu forwarding `ls`/`tree`/`cat`/`info`/`config`/
+`time`, plus `download <path> [dest]` (saves a file locally) and
+`reset`. Batch mode runs commands non-interactively:
+
+```sh
+. ~/.espressif/tools/activate_idf_v6.1.1.sh
+python3 tools/debug.py                            # interactive menu
+python3 tools/debug.py --cmd "tree" --cmd "info"  # batch, then quit
+```
+
+There is no way for the script to switch `debug_console` on by
+itself: the flag is read from `config.json` at boot, and no serial
+command exists before the console opens. Set it in the config
+first, then run the script.
+
+## Analyzing logs
+
+`tools/analyze.py` renders a terminal dashboard for the CSV logs
+(stdlib only -- no numpy/matplotlib): summary statistics per metric,
+a per-row SHT41-vs-BME280 comparison (kept separate, since the two
+sensors go to different locations), data-quality counts (failed
+`-999.00` reads, fallback timestamps, interval gaps), a sparkline
+chart, hourly averages, and recent rows. It accepts one file or a
+folder of `*.csv`, with `--from`/`--to` UTC filters, `--chart`,
+`--hourly`, `--recent N`, and `--interactive` (view menu); run with
+no argument in a terminal to pick files interactively.
+
+```sh
+python3 tools/analyze.py /path/to/data/
+python3 tools/analyze.py log.csv --chart sht41_humidity_rh --hourly bme280_pressure_hpa
+```
+
+The firmware embeds this script and writes a copy to
+`/sdcard/data/analyze.py` on every data write (only when the content
+changed), so it travels with the card -- download it with
+`tools/debug.py` if you want to run it from the card itself.
 
 ## Setting the time
 
@@ -300,7 +394,9 @@ Semantic versioning, single source of truth: `VERSION` in the top-level
 │   ├── sd_card_manager.c/h # SD SPI mount, CSV burst writes
 │   └── power_management.c/h# load-rail GPIO + ADC battery reading
 └── tools/
-    └── set_time.py         # host script to set the RTC over USB
+    ├── set_time.py         # host script to set the RTC over USB
+    ├── debug.py            # host script: interactive SD debug console over USB
+    └── analyze.py          # terminal dashboard for CSV logs (also embedded on-card)
 ```
 
 ## Troubleshooting

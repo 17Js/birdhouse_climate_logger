@@ -47,6 +47,7 @@ static void config_set_defaults(void) {
     snprintf(s_config.timezone, sizeof(s_config.timezone), "%s", DEFAULT_TIMEZONE);
     s_config.sample_interval_min = DEEP_SLEEP_DURATION_MIN;
     s_config.new_log_on_poweron = true;
+    s_config.error_log_max_bytes = 65536;
     s_config.awake_hold_sec = 5; /* dev-friendly default: never sleep instantly on a fresh card */
     s_config.sd_fail_hold_sec = 10;
     snprintf(s_config.log_level_serial, sizeof(s_config.log_level_serial), "info");
@@ -138,10 +139,18 @@ bool config_new_log_on_poweron(void) {
     return s_config.new_log_on_poweron;
 }
 
+uint32_t config_error_log_max_bytes(void) {
+    return s_loaded ? s_config.error_log_max_bytes : 65536;
+}
+
 uint32_t config_sd_fail_hold_sec(void) {
     /* Before config_load() (e.g. no card to load from) the struct is
      * still zero-initialised, so fall back to the built-in default. */
     return s_loaded ? s_config.sd_fail_hold_sec : 10;
+}
+
+bool config_debug_console(void) {
+    return s_config.debug_console;
 }
 
 bool config_wait_for_time_sync(void) {
@@ -275,7 +284,8 @@ esp_err_t config_save(void) {
             (unsigned int)s_config.awake_hold_sec,
             (unsigned int)s_config.sd_fail_hold_sec,
             s_config.log_level_serial, s_config.log_level_file);
-    fprintf(f, ",\n  \"new_log_on_poweron\": %s,\n  \"custom_log_name\": \"%s\",\n  \"active_log_READ_ONLY\": \"%s\"", s_config.new_log_on_poweron ? "true" : "false", s_config.custom_log_name, s_config.active_log_read_only);
+    fprintf(f, ",\n  \"error_log_max_bytes\": %u", (unsigned int)s_config.error_log_max_bytes);
+    fprintf(f, ",\n  \"new_log_on_poweron\": %s,\n  \"custom_log_name\": \"%s\",\n  \"active_log_READ_ONLY\": \"%s\",\n  \"debug_console\": %s", s_config.new_log_on_poweron ? "true" : "false", s_config.custom_log_name, s_config.active_log_read_only, s_config.debug_console ? "true" : "false");
     /* active_log_READ_ONLY is firmware-managed: it records the
      * current log file, but editing it by hand has no effect --
      * files are minted/reused per new_log_on_poweron and
@@ -393,6 +403,16 @@ esp_err_t config_load(void) {
         if (sd_hold < 0) s_config.sd_fail_hold_sec = 0;
         else if (sd_hold > 3600) s_config.sd_fail_hold_sec = 3600;
         else s_config.sd_fail_hold_sec = (uint32_t)sd_hold;
+    }
+    double elog_max = 0;
+    if (json_get_number(buf, "error_log_max_bytes", &elog_max)) {
+        if (elog_max < 4096) s_config.error_log_max_bytes = 4096;
+        else if (elog_max > 1048576) s_config.error_log_max_bytes = 1048576;
+        else s_config.error_log_max_bytes = (uint32_t)elog_max;
+    }
+    bool dbg = false;
+    if (json_get_bool(buf, "debug_console", &dbg)) {
+        s_config.debug_console = dbg;
     }
     char lvl[16];
     if (json_get_string(buf, "log_level_serial", lvl, sizeof(lvl)) && lvl[0])
@@ -574,13 +594,13 @@ esp_err_t config_resolve_active_log(const char *utc_timestamp, bool is_power_on,
                          s_config.active_log_read_only);
             }
         }
-        snprintf(out_path, out_size, "/sdcard/logs/%s", s_config.custom_log_name);
+        snprintf(out_path, out_size, "/sdcard/data/%s", s_config.custom_log_name);
         return ESP_OK;
     }
     /* Deep-sleep timer wakes append to the current file (when the
      * reuse rules allow it); only a power-on mints a new one. */
     if ((!is_power_on || !s_config.new_log_on_poweron) && active_log_matches_current_ids()) {
-        snprintf(out_path, out_size, "/sdcard/logs/%s", s_config.active_log_read_only);
+        snprintf(out_path, out_size, "/sdcard/data/%s", s_config.active_log_read_only);
         return ESP_OK;
     }
     if (!timestamp_is_valid_date(utc_timestamp) || strlen(utc_timestamp) < 19) {
@@ -588,7 +608,7 @@ esp_err_t config_resolve_active_log(const char *utc_timestamp, bool is_power_on,
          * file, but do not record it as the last good active_log. */
         ESP_LOGW(TAG, "Unusable UTC timestamp '%s'; logging to nodate_%s.csv",
                  utc_timestamp, config_hardware_id());
-        snprintf(out_path, out_size, "/sdcard/logs/nodate_%s.csv", config_hardware_id());
+        snprintf(out_path, out_size, "/sdcard/data/nodate_%s.csv", config_hardware_id());
         return ESP_OK;
     }
     /* Mint a new file (power-on with new_log_on_poweron, or no
@@ -612,7 +632,7 @@ esp_err_t config_resolve_active_log(const char *utc_timestamp, bool is_power_on,
             ESP_LOGE(TAG, "Log filename too long");
             return ESP_FAIL;
         }
-        snprintf(full, sizeof(full), "/sdcard/logs/%s", candidate);
+        snprintf(full, sizeof(full), "/sdcard/data/%s", candidate);
         struct stat st;
         if (stat(full, &st) != 0) break; /* Does not exist yet: mint it */
     }
@@ -626,6 +646,6 @@ esp_err_t config_resolve_active_log(const char *utc_timestamp, bool is_power_on,
                  s_config.active_log_read_only);
     }
     ESP_LOGI(TAG, "New log file: %s", s_config.active_log_read_only);
-    snprintf(out_path, out_size, "/sdcard/logs/%s", s_config.active_log_read_only);
+    snprintf(out_path, out_size, "/sdcard/data/%s", s_config.active_log_read_only);
     return ESP_OK;
 }

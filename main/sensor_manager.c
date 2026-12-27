@@ -19,6 +19,7 @@ static const char *TAG = "SENSOR_MGMT";
 /* ---------------- SHT41 (addr 0x44) ---------------- */
 #define SHT41_ADDR          0x44
 #define SHT41_CMD_MEASURE   0xFD /* high-precision, no heater */
+#define SHT41_CMD_RESET      0x94 /* soft reset (required after power-on) */
 
 static i2c_master_dev_handle_t s_sht41_handle;
 
@@ -57,6 +58,15 @@ static esp_err_t sht41_init(void) {
         return ret;
     }
     ESP_LOGI(TAG, "SHT41 detected at 0x%02X", SHT41_ADDR);
+    /* SHT4x datasheet: a soft reset is required after power-on
+     * before the first measurement. Without it the first 0xFD
+     * read consistently returned garbage (all-0x27 bytes, bad
+     * CRC) and only the retry succeeded. */
+    uint8_t reset_cmd = SHT41_CMD_RESET;
+    if (i2c_master_transmit(s_sht41_handle, &reset_cmd, 1, I2C_TIMEOUT_MS) != ESP_OK) {
+        ESP_LOGW(TAG, "SHT41 soft reset failed; first read may need a retry");
+    }
+    vTaskDelay(pdMS_TO_TICKS(5)); /* soft reset completes within 1 ms */
     return ESP_OK;
 }
 
@@ -77,7 +87,10 @@ static esp_err_t read_sht41(sht41_data_t *data) {
         if (ret == ESP_OK && sht41_crc8(buf, 2) == buf[2] && sht41_crc8(buf + 3, 2) == buf[5]) {
             goto good_read;
         }
-        ESP_LOGW(TAG, "SHT41: attempt %d failed (%s) raw=%02X %02X %02X %02X %02X %02X calcCRC=%02X/%02X",
+        /* Per-attempt detail at debug only: a first-attempt miss is
+         * routine on a marginal bus and was cluttering errors.log.
+         * The final failure is still ESP_LOGE below. */
+        ESP_LOGD(TAG, "SHT41: attempt %d failed (%s) raw=%02X %02X %02X %02X %02X %02X calcCRC=%02X/%02X",
                  attempt + 1, esp_err_to_name(ret), buf[0], buf[1], buf[2], buf[3], buf[4], buf[5],
                  sht41_crc8(buf, 2), sht41_crc8(buf + 3, 2));
         vTaskDelay(pdMS_TO_TICKS(20));

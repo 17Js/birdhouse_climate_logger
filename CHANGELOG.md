@@ -4,11 +4,67 @@ All notable changes to the Birdhouse Climate Logger firmware are
 documented here. Versioning is semantic: MAJOR = breaking change,
 MINOR = new features, PATCH = bug fixes only.
 
+## [1.6.0] — 2026-12-27
+
+- **SD-write disable switch (GPIO 4).** Connect GPIO 4 to 3.3 V
+  (active HIGH, internal pull-down; open/unwired = enabled and
+  draws ~0 current). Checked before the load rail is powered, on
+  every wake: when on, the onboard LED (GPIO 8) lights and the
+  device skips the load rail and the SD card entirely -- no data,
+  config, identity, `analyze.py`, or error-log writes. Safe to
+  remove/power the card while it is set. The switch is re-checked
+  on every wake, so it can be cleared without a power cycle.
+  Every wake logs the GPIO 4 level and the LED drive readback, so
+  the switch state is provable from serial output alone.
+- **Serial debug console** (`debug_console` in config.json):
+  read-only `ls` / `tree` / `cat` / `info` / `config` / `time`
+  over USB after each sample, with the SD card still mounted.
+  Plus `tools/debug.py`, a host script that waits for the board
+  and forwards these commands.
+- **Data analysis script** (`tools/analyze.py`): terminal dashboard
+  for the CSV logs (summary stats, SHT41-vs-BME280 comparison,
+  quality checks, sparkline, hourly averages). The firmware embeds
+  it and keeps a current copy at `/sdcard/data/analyze.py`.
+- **Error log by version + hardware** (see 1.5.0): one lazy,
+  timestamped `logs/errors_v<version>_<HID>.log` per firmware
+  version and board, rotated at `error_log_max_bytes`.
+
+## [1.5.0] — Unreleased
+
+- **SD layout split: `data/` and `logs/`.** Data CSVs and the
+  on-card `analyze.py` now live in `/sdcard/data/`; error/warning
+  logs stay in `/sdcard/logs/`.
+- **Error log named by firmware + hardware:** one
+  `logs/errors_v<version>_<HARDWARE_ID>.log` per firmware version
+  and board (rotated to `<name>.1`), instead of a single
+  `errors.log` shared across versions/boards.
+- **SHT41 first-read fix:** send the soft-reset (`0x94`) command
+  after power-on, as the datasheet requires, so the first
+  measurement succeeds instead of returning all-`0x27` garbage.
+  Per-attempt retry detail is now debug-only; only a final failure
+  is logged as an error.
+
+## [1.4.1] — Unreleased
+
+- **Fix: stack-protection panic in the error-log hook.**
+  `event_log_vprintf()` allocated 1024+1200 bytes of stack buffers
+  on every `ESP_LOG*` call, overflowing the main task stack on the
+  first warning after `event_log_init()` — the device reboot-looped
+  with the load rail on and never wrote a CSV. Buffers are now
+  static. (Found via serial capture; no card was wiped to find it.)
+- **Fix: trailing NUL byte in the on-card `analyze.py`.**
+  `EMBED_TXTFILES` appends a terminating NUL, which was written
+  verbatim to `/sdcard/logs/analyze.py` and made Python reject the
+  file. Trailing NULs are now stripped before comparing/writing.
+
 ## [1.4.0] — Unreleased
 
-- **On-card error log** (`logs/errors/error_YYYYMMDD_HHMMSS_<HID>.txt`),
-  one file per power-on, containing errors and important warnings
-  only (default `log_level_file: "warn"`). Separate from the data CSV.
+- **On-card error log**: a single `logs/errors.log`, created lazily
+  on the first qualifying event (no empty files per power-on),
+  entries timestamped with wall-clock time, rotated to
+  `errors.log.1` at `error_log_max_bytes` (default 65536). Contains
+  errors and important warnings only (default `log_level_file:
+  "warn"`). Separate from the data CSV.
 - Configurable verbosity: `log_level_serial` and `log_level_file`
   in `config.json` (`none`/`error`/`warn`/`info`/`debug`/`verbose`).
 - **New data-log file on power-on only** (deep-sleep timer wakes
@@ -30,6 +86,18 @@ MINOR = new features, PATCH = bug fixes only.
 - Unknown timezones fall back to UTC and are recorded in the
   error log.
 - Added `tools/config.example.json`.
+- `tools/analyze.py`: terminal dashboard for CSV logs (summary stats,
+  SHT41-vs-BME280 comparison, data quality, sparkline, hourly
+  averages, interactive view menu). The firmware embeds it and
+  writes a copy to `/sdcard/logs/analyze.py` (write-if-changed).
+- `tools/debug.py`: host script that polls for the USB port, resets
+  the board, and drives the debug console from a local menu (plus
+  `download` and non-interactive `--cmd` batch mode).
+- Interactive serial debug console (`debug_console` in `config.json`,
+  default `false`): after each sample it blocks with the SD card
+  mounted and the load rail on until `q` — `ls`/`tree`/`cat` for the
+  file tree, plus `info`, `config`, and `time`. Read-only and
+  confined to `/sdcard`.
 - SD mount retries (3 attempts, 2 s apart); on failure the device
   stays awake for `sd_fail_hold_sec` (default 10 s, built-in even
   with no card) before deep sleep, so it can always be flashed.

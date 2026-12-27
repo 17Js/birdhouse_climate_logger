@@ -9,5 +9,7 @@
   "log_level_file": "warn",
   "new_log_on_poweron": true,
   "custom_log_name": "",
-  "active_log_READ_ONLY": ""
+  "active_log_READ_ONLY": "",
+  "debug_console": false,
+  "error_log_max_bytes": 65536
 }

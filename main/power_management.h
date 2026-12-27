@@ -38,6 +38,19 @@ esp_err_t power_rail_off(void);
 esp_err_t power_rail_safe_state(void);
 
 /**
+ * @brief True when the SD-write disable switch (GPIO_SD_DISABLE_PIN)
+ * is connected to 3.3 V. Checked before the load rail is powered,
+ * so a disabled cycle never mounts the card or writes anything.
+ */
+bool sd_write_disabled(void);
+
+/**
+ * @brief Drive the onboard LED (GPIO_STATUS_LED_PIN, GPIO 8).
+ * Lit while the SD-write disable switch is on.
+ */
+void status_led_set(bool on);
+
+/**
  * @brief Reads the battery voltage via ADC.
  * 
  * @return float The measured voltage in Volts.
