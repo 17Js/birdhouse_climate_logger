@@ -8,6 +8,12 @@ If you can't already tell, this codebase has been 99% AI generated.
 I'm pretty sure this is the only line of text here that _hasn't_
 been written by an LLM.
 
+> **AI disclosure:** This project was developed with AI assistance
+> (LM Studio Bionic, primarily `meta/muse-glimmer-1.5`, also
+> Qwen3.8, Qwen3 Coder, and Gemma 4 — see
+> [CREDITS.md](CREDITS.md) for details). Hardware design, wiring,
+> and verification were done by the human author.
+>
 > **Status: pre-pre-alpha.** Hardware-verified for a single sample cycle
 > (SHT41, BME280, DS3231, SD card), but the project is still being
 > developed and the on-card format may change without notice. There is
