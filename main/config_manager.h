@@ -45,9 +45,10 @@ typedef struct {
      * Set it true in config.json to request a resync. Default false. */
     bool wait_for_time_sync;
     /* Seconds to stay awake (USB port up) after each cycle, before
-     * entering deep sleep. Default 0 = sleep immediately. Set it to
-     * e.g. 120 in config.json, then reset the board, to get a
-     * programming window without racing the 15 s wake cycle.
+     * entering deep sleep. Default 5 = a short programming window
+     * even on a freshly erased card (set 0 to sleep immediately).
+     * Set it to e.g. 120 in config.json, then reset the board, to
+     * get a programming window without racing the 15 s wake cycle.
      * Clamped to 0..3600 on load. */
     uint32_t awake_hold_sec;
     /* Seconds to stay awake (USB port up) after the SD card fails

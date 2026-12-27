@@ -46,6 +46,7 @@ static void config_set_defaults(void) {
     snprintf(s_config.firmware_id, sizeof(s_config.firmware_id), "%s", DEFAULT_FIRMWARE_ID);
     snprintf(s_config.timezone, sizeof(s_config.timezone), "%s", DEFAULT_TIMEZONE);
     s_config.sample_interval_min = DEEP_SLEEP_DURATION_MIN;
+    s_config.awake_hold_sec = 5; /* dev-friendly default: never sleep instantly on a fresh card */
     s_config.sd_fail_hold_sec = 10;
     snprintf(s_config.log_level_serial, sizeof(s_config.log_level_serial), "info");
     snprintf(s_config.log_level_file, sizeof(s_config.log_level_file), "warn");
