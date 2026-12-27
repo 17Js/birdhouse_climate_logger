@@ -5,6 +5,8 @@
 #include "esp_log.h"
 #include <stdio.h>
 #include <string.h>
+#include <sys/time.h>
+#include <errno.h>
 
 static const char *TAG = "RTC_MGMT";
 
@@ -205,4 +207,19 @@ esp_err_t set_rtc_from_build_time(void) {
         ESP_LOGI(TAG, "RTC set to build time %s %s", __DATE__, __TIME__);
     }
     return ret;
+}
+
+esp_err_t ds3231_sync_system_time(void) {
+    struct tm tm = {0};
+    esp_err_t ret = ds3231_get_time(&tm);
+    if (ret != ESP_OK) return ret;
+    struct timeval tv = { .tv_sec = utc_tm_to_epoch(&tm), .tv_usec = 0 };
+    if (settimeofday(&tv, NULL) != 0) {
+        ESP_LOGE(TAG, "settimeofday failed (errno %d)", errno);
+        return ESP_FAIL;
+    }
+    ESP_LOGI(TAG, "System time synced from RTC: %04d-%02d-%02d %02d:%02d:%02d UTC",
+             tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday,
+             tm.tm_hour, tm.tm_min, tm.tm_sec);
+    return ESP_OK;
 }

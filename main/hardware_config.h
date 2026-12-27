@@ -44,12 +44,14 @@
 
 /* Serial time-set prompt: after RTC init, before data capture, the
  * device shows the current UTC/local time and waits -- with no
- * timeout -- for 't YYYY-MM-DD HH:MM:SS' (interpreted as LOCAL
- * time in the config timezone, stored in the RTC as UTC) or 'q'
- * to skip. Bad input re-prompts instead of giving up. The prompt
- * only blocks when config.json has "wait_for_time_sync": true, so
- * it is safe to keep enabled with real deep sleep; a successful
- * set flips the flag off. Set to 0 to disable the prompt entirely. */
+ * timeout -- for one of: 't YYYY-MM-DD HH:MM:SS' (interpreted as
+ * LOCAL time in the config timezone, stored in the RTC as UTC),
+ * 'q' to bypass this boot only (wait_for_time_sync stays true), or
+ * 'c' to clear wait_for_time_sync without setting the time. Bad
+ * input re-prompts instead of giving up. The prompt only blocks
+ * when config.json has "wait_for_time_sync": true, so it is safe
+ * to keep enabled with real deep sleep. The flag is cleared only
+ * by a timestamp set or by 'c'. Set to 0 to disable entirely. */
 #define SERIAL_TIME_PROMPT_ENABLED 1
 
 #endif // HARDWARE_CONFIG_H

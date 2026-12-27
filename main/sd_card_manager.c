@@ -14,9 +14,10 @@ static const char *TAG = "SD_CARD";
 
 static const char *MOUNT_POINT = "/sdcard";
 static const char *LOG_DIR = "/sdcard/logs";
-/* Log file is FID_YYYYMMDD_HID.csv, minted from the UTC date of
- * the first entry and persisted as config.active_log, then reused
- * across reboots/deep sleep until the firmware/hardware ID changes. */
+/* Log file is FID_v<version>_YYYYMMDD_HID.csv (firmware ID, firmware
+ * version, and hardware ID embedding the MAC), minted from the UTC
+ * date of the first entry and persisted as config.active_log, then
+ * reused across reboots/deep sleep until any of those changes. */
 
 static sdmmc_card_t *s_card;
 

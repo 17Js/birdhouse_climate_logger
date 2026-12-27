@@ -27,6 +27,17 @@ static void __attribute__((__noreturn__)) shutdown_and_sleep(void) {
     ds3231_deinit();
     power_rail_off();
 
+    /* Programming window: stay awake (USB port up) for
+     * awake_hold_sec before sleeping, so flashing/monitoring does
+     * not have to race a sub-second wake. 0 = sleep immediately. */
+    uint32_t hold_sec = config_awake_hold_sec();
+    if (hold_sec > 0) {
+        ESP_LOGI(TAG, "Holding awake for %lu s (awake_hold_sec) before deep sleep",
+                 (unsigned long)hold_sec);
+        fflush(stdout);
+        vTaskDelay(pdMS_TO_TICKS(hold_sec * 1000U));
+    }
+
     double minutes = config_sample_interval_min();
     if (!(minutes > 0)) { /* config never loaded / invalid */
         minutes = DEEP_SLEEP_DURATION_MIN;
@@ -91,16 +102,28 @@ static void maybe_set_time_from_serial(void) {
                 printf("\n[Time] UTC: %s   Local: %s (%s)\n", utc_str, local_str, config_timezone_posix());
             }
         }
-        printf("[Time] Type 't YYYY-MM-DD HH:MM:SS' (local) or 'q' to skip: ");
+        printf("[Time] 't YYYY-MM-DD HH:MM:SS' (local) | 'q' skip (keep wait) | 'c' clear wait flag: ");
         fflush(stdout);
         char line[64];
         (void)read_line_blocking(line, sizeof(line));
         if (line[0] == 'q' || line[0] == 'Q') {
-            ESP_LOGI(TAG, "Time set skipped");
+            /* Bypass only: leave wait_for_time_sync=true so the
+             * prompt returns next boot. */
+            ESP_LOGI(TAG, "Time set skipped (wait_for_time_sync unchanged)");
+            return;
+        }
+        if (line[0] == 'c' || line[0] == 'C') {
+            /* Clear the request without setting the time. This is
+             * the only non-timestamp way the flag is changed. */
+            if (config_set_wait_for_time_sync(false) == ESP_OK) {
+                ESP_LOGI(TAG, "wait_for_time_sync cleared in config.json (time unchanged)");
+            } else {
+                ESP_LOGW(TAG, "wait_for_time_sync cleared in RAM only; config_save failed");
+            }
             return;
         }
         if (line[0] != 't' && line[0] != 'T') {
-            ESP_LOGW(TAG, "Unrecognized input '%s' -- try 't ...' or 'q'", line);
+            ESP_LOGW(TAG, "Unrecognized input '%s' -- try 't ...', 'q', or 'c'", line);
             continue;
         }
         int year, mon, day, hour, min, sec;
@@ -138,7 +161,8 @@ static void maybe_set_time_from_serial(void) {
         ESP_LOGI(TAG, "RTC set: local %04d-%02d-%02d %02d:%02d:%02d -> UTC %s",
                  year, mon, day, hour, min, sec, utc_str);
         /* Flip the request off and persist it, so later boots skip
-         * the prompt. 'q'/bad input above leave the flag set. */
+         * the prompt. The flag is only ever cleared here (timestamp
+         * set) or by 'c' above; 'q'/bad input leave it set. */
         if (config_set_wait_for_time_sync(false) == ESP_OK) {
             ESP_LOGI(TAG, "wait_for_time_sync cleared in config.json");
         }
@@ -169,17 +193,33 @@ void app_main(void)
     }
 
     // 3. Initialize SD Card, then load config.json (applies the
-    //    timezone) and write the extensionless identity files
-    //    (firmware ID, hardware ID, firmware version) in the SD root.
-    if (sd_card_init() != ESP_OK) {
+    //    timezone). Identity files are written later, after the
+    //    system clock has been synced from the RTC, so their FAT
+    //    metadata timestamps are real instead of 1980.
+    bool sd_ok = sd_card_init() == ESP_OK;
+    bool config_ok = false;
+    if (!sd_ok) {
         ESP_LOGE(TAG, "Failed to initialize SD card!");
     } else if (config_load() == ESP_OK) {
-        config_ensure_identity_files();
+        config_ok = true;
         const app_config_t *cfg = config_get();
         ESP_LOGI(TAG, "Identity: FID=%s HID=%s version=%s interval=%g min timezone=%s (%s)",
                  cfg->firmware_id, config_hardware_id(), config_firmware_version(),
                  cfg->sample_interval_min, cfg->timezone,
                  config_timezone_posix());
+    }
+
+    // 3b. Programming/debug freeze: the load rail is already on
+    //     (LED lit) and config.json is loaded, so block here
+    //     indefinitely -- USB port up, rail on -- until reset.
+    //     No sensors are read and nothing is logged. Clear
+    //     "freeze_after_rail_on" in config.json to resume normally.
+    if (sd_ok && config_ok && config_freeze_after_rail_on()) {
+        ESP_LOGI(TAG, "freeze_after_rail_on=true: holding with load rail ON (LED lit). Reset to exit.");
+        fflush(stdout);
+        for (;;) {
+            vTaskDelay(pdMS_TO_TICKS(1000));
+        }
     }
 
     // 4. Initialize RTC first: it owns the shared I2C bus, and the
@@ -195,11 +235,24 @@ void app_main(void)
             ESP_LOGW(TAG, "RTC at factory default (2000); setting from build time");
             set_rtc_from_build_time();
         }
+        // FATFS stamps file metadata from time(), which is epoch 0
+        // until synced -- without this every file shows 1980.
+        ds3231_sync_system_time();
     }
 
 #if SERIAL_TIME_PROMPT_ENABLED
     maybe_set_time_from_serial();
+    // The prompt may have just set a new RTC time; re-sync so file
+    // metadata written below uses it.
+    ds3231_sync_system_time();
 #endif
+
+    // 4b. Now that the clock is synced, write the extensionless
+    //     identity files (firmware ID, hardware ID, firmware
+    //     version) in the SD root.
+    if (sd_ok && config_ok) {
+        config_ensure_identity_files();
+    }
 
     if (sensor_mgmt_init() != ESP_OK) {
         ESP_LOGW(TAG, "Sensor init had failures; failed reads will log -999.00");

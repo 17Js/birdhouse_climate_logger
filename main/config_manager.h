@@ -25,9 +25,10 @@ typedef struct {
      * UTC. Unknown names fall back to UTC. */
     char timezone[TIMEZONE_MAX_LEN + 1];
     /* Basename of the currently active log file (e.g.
-     * "BIRDHOUSE-01_20261226_ESP32C3-A1B2....csv"), or "" if no
+     * "HOMEKITCHEN-01_v1.2.0_20261227_ESP32C3-A1B2....csv"), or "" if no
      * log has started yet. Persisted in config.json so the same
-     * file is reused across reboots/deep sleep until the IDs change.
+     * file is reused across reboots/deep sleep until the firmware
+     * ID or version changes.
      * The date is the UTC date of the first entry, YYYYMMDD. */
     char active_log[ACTIVE_LOG_MAX_LEN + 1];
     /* When true, the serial time-set prompt blocks at boot until a
@@ -35,6 +36,18 @@ typedef struct {
      * flag and persists the change, so later boots skip the prompt.
      * Set it true in config.json to request a resync. Default false. */
     bool wait_for_time_sync;
+    /* Seconds to stay awake (USB port up) after each cycle, before
+     * entering deep sleep. Default 0 = sleep immediately. Set it to
+     * e.g. 120 in config.json, then reset the board, to get a
+     * programming window without racing the 15 s wake cycle.
+     * Clamped to 0..3600 on load. */
+    uint32_t awake_hold_sec;
+    /* Programming/debug freeze: after the load rail is switched on
+     * (LED lit) and config.json is loaded, block forever -- USB port
+     * up, rail on -- until the board is reset. No sensors are read
+     * and nothing is logged. Set true, reset the board, flash, then
+     * set it back to false. Default false. */
+    bool freeze_after_rail_on;
 } app_config_t;
 
 /* Loads /sdcard/config.json into memory. If the file is missing,
@@ -67,16 +80,25 @@ const char *config_hardware_id(void);
  * top-level CMakeLists.txt, via esp_app_desc(). */
 const char *config_firmware_version(void);
 
-/* Writes the three extensionless identity files in the SD root --
- * named "_<firmware ID>", "_<hardware ID>", and "_<version>"
- * (the "_" prefix sorts ahead of config.json and logs/ in an
- * alphabetical listing) -- only if missing or their content differs.
- * Contents are the ID/version string plus a newline. Must be called
- * after config_load(). */
+/* Writes the three extensionless identity files in the SD root:
+ * "_Firmware_v<version>", "_MAC_<12 hex digits>", and
+ * "Card_ID_<firmware ID>" -- only if missing or their content
+ * differs, and deletes any other "_"- or "Card_ID_"-prefixed
+ * files in the SD root, so stale files from a previous firmware
+ * ID or firmware version do not linger. Previous "_MAC_" files
+ * are preserved as a record of every device that has used the
+ * card. Contents are the bare value plus a newline. Must be
+ * called after config_load(). */
 esp_err_t config_ensure_identity_files(void);
 
 /* Sample interval in minutes (config.sample_interval_min). */
 double config_sample_interval_min(void);
+
+/* Seconds to hold awake after each cycle (config.awake_hold_sec). */
+uint32_t config_awake_hold_sec(void);
+
+/* Freeze after the load rail is on (config.freeze_after_rail_on). */
+bool config_freeze_after_rail_on(void);
 
 /* Current value of wait_for_time_sync. */
 bool config_wait_for_time_sync(void);
@@ -89,7 +111,8 @@ esp_err_t config_set_wait_for_time_sync(bool wait);
 /* Resolves the full path of the log file to append to for an entry
  * whose UTC timestamp is `utc_timestamp` ("YYYY-MM-DD HH:MM:SS").
  * Reuses config.active_log if it still matches the current firmware
- * and hardware IDs; otherwise mints "FID_YYYYMMDD_HID.csv" from
+ * ID, firmware version, and hardware ID (which embeds the MAC);
+ * otherwise mints "FID_v<version>_YYYYMMDD_HID.csv" from
  * the UTC date, persists it as active_log, and returns its path
  * under /sdcard/logs/. An unusable timestamp yields
  * /sdcard/logs/nodate.csv and is NOT persisted. */

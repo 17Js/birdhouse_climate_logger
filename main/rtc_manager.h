@@ -49,6 +49,13 @@ void format_timestamp(const struct tm *tm, char *out, size_t out_size);
  * 2000, so it does not clobber a clock that has been set for real. */
 esp_err_t set_rtc_from_build_time(void);
 
+/* Sync the ESP-IDF system clock (time()/settimeofday) from the
+ * DS3231's UTC time. FATFS stamps file metadata (created/modified)
+ * from time(), which is epoch 0 -- hence 1980-01-01 on the card --
+ * until this is called. The CSV rows do not need it (they read the
+ * RTC directly), but every SD write should happen after a sync. */
+esp_err_t ds3231_sync_system_time(void);
+
 /**
  * @brief Tears down the DS3231 device and the shared I2C bus.
  * Call before powering off the load rail.

@@ -8,6 +8,8 @@
 #include <string.h>
 #include <errno.h>
 #include <time.h>
+#include <dirent.h>
+#include <sys/stat.h>
 
 static const char *TAG = "CONFIG";
 
@@ -120,6 +122,14 @@ double config_sample_interval_min(void) {
     return s_config.sample_interval_min;
 }
 
+uint32_t config_awake_hold_sec(void) {
+    return s_config.awake_hold_sec;
+}
+
+bool config_freeze_after_rail_on(void) {
+    return s_config.freeze_after_rail_on;
+}
+
 bool config_wait_for_time_sync(void) {
     return s_config.wait_for_time_sync;
 }
@@ -173,15 +183,30 @@ const char *config_timezone_posix(void) {
     return s_timezone_posix;
 }
 
-const char *config_hardware_id(void) {
-    if (s_hardware_id[0] == '\0') {
+/* Raw base MAC as 12 uppercase hex digits, e.g. "10003BDCB594".
+ * "UNKNOWN" if esp_read_mac() fails. */
+static const char *mac_hex(void) {
+    static char s_mac_hex[13];
+    if (s_mac_hex[0] == '\0') {
         uint8_t mac[6] = {0};
         if (esp_read_mac(mac, ESP_MAC_WIFI_STA) == ESP_OK) {
-            snprintf(s_hardware_id, sizeof(s_hardware_id), "ESP32C3-%02X%02X%02X%02X%02X%02X",
+            snprintf(s_mac_hex, sizeof(s_mac_hex), "%02X%02X%02X%02X%02X%02X",
                      mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
         } else {
+            snprintf(s_mac_hex, sizeof(s_mac_hex), "UNKNOWN");
+            ESP_LOGW(TAG, "esp_read_mac failed; MAC is UNKNOWN");
+        }
+    }
+    return s_mac_hex;
+}
+
+const char *config_hardware_id(void) {
+    if (s_hardware_id[0] == '\0') {
+        const char *hex = mac_hex();
+        if (strcmp(hex, "UNKNOWN") == 0) {
             snprintf(s_hardware_id, sizeof(s_hardware_id), "ESP32C3-UNKNOWN");
-            ESP_LOGW(TAG, "esp_read_mac failed; hardware ID is UNKNOWN");
+        } else {
+            snprintf(s_hardware_id, sizeof(s_hardware_id), "ESP32C3-%s", hex);
         }
     }
     return s_hardware_id;
@@ -205,9 +230,11 @@ esp_err_t config_save(void) {
         ESP_LOGE(TAG, "Failed to open %s for writing", tmp_path);
         return ESP_FAIL;
     }
-    fprintf(f, "{\n  \"firmware_id\": \"%s\",\n  \"sample_interval_min\": %g,\n  \"timezone\": \"%s\",\n  \"wait_for_time_sync\": %s",
+    fprintf(f, "{\n  \"firmware_id\": \"%s\",\n  \"sample_interval_min\": %g,\n  \"timezone\": \"%s\",\n  \"wait_for_time_sync\": %s,\n  \"awake_hold_sec\": %u,\n  \"freeze_after_rail_on\": %s",
             s_config.firmware_id, s_config.sample_interval_min,
-            s_config.timezone, s_config.wait_for_time_sync ? "true" : "false");
+            s_config.timezone, s_config.wait_for_time_sync ? "true" : "false",
+            (unsigned int)s_config.awake_hold_sec,
+            s_config.freeze_after_rail_on ? "true" : "false");
     if (s_config.active_log[0] != '\0') {
         fprintf(f, ",\n  \"active_log\": \"%s\"", s_config.active_log);
     }
@@ -297,11 +324,23 @@ esp_err_t config_load(void) {
     if (json_get_bool(buf, "wait_for_time_sync", &wait_sync)) {
         s_config.wait_for_time_sync = wait_sync;
     }
+    double hold = 0;
+    if (json_get_number(buf, "awake_hold_sec", &hold)) {
+        if (hold < 0) s_config.awake_hold_sec = 0;
+        else if (hold > 3600) s_config.awake_hold_sec = 3600;
+        else s_config.awake_hold_sec = (uint32_t)hold;
+    }
+    bool freeze = false;
+    if (json_get_bool(buf, "freeze_after_rail_on", &freeze)) {
+        s_config.freeze_after_rail_on = freeze;
+    }
 
     s_loaded = true;
-    ESP_LOGI(TAG, "Config loaded: firmware_id=%s sample_interval_min=%g timezone=%s wait_for_time_sync=%s%s%s",
+    ESP_LOGI(TAG, "Config loaded: firmware_id=%s sample_interval_min=%g timezone=%s wait_for_time_sync=%s awake_hold_sec=%u freeze_after_rail_on=%s%s%s",
              s_config.firmware_id, s_config.sample_interval_min,
              s_config.timezone, s_config.wait_for_time_sync ? "true" : "false",
+             (unsigned int)s_config.awake_hold_sec,
+             s_config.freeze_after_rail_on ? "true" : "false",
              s_config.active_log[0] ? " active_log=" : "", s_config.active_log);
     config_apply_timezone();
     return ESP_OK;
@@ -334,37 +373,95 @@ esp_err_t config_ensure_identity_files(void) {
         ESP_LOGE(TAG, "config_ensure_identity_files called before config_load()");
         return ESP_ERR_INVALID_STATE;
     }
-    /* Extensionless files in the SD root, named "_<ID/version>".
-     * The "_" prefix (0x5F) sorts ahead of config.json and logs/ in
-     * an alphabetical listing. Content is the same string plus a
-     * newline. */
-    struct { const char *path; const char *content; } files[3];
-    files[0].path = s_config.firmware_id;
-    files[0].content = s_config.firmware_id;
-    files[1].path = config_hardware_id();
-    files[1].content = config_hardware_id();
-    files[2].path = config_firmware_version();
-    files[2].content = config_firmware_version();
+    /* Extensionless identity files in the SD root, with explicit
+     * prefixes so the meaning survives a bare filename listing:
+     *   _Firmware_v<version>   e.g. _Firmware_v1.3.0
+     *   _MAC_<12 hex digits>   e.g. _MAC_10003BDCB594
+     *   Card_ID_<firmware_id>  e.g. Card_ID_HOMEKITCHEN-01
+     * The "_" (0x5F) and "C" prefixes sort ahead of config.json
+     * and logs/. Content is the bare value plus a newline. */
+    char fw_name[48], mac_name[32], card_name[48];
+    snprintf(fw_name, sizeof(fw_name), "_Firmware_v%s", config_firmware_version());
+    snprintf(mac_name, sizeof(mac_name), "_MAC_%s", mac_hex());
+    snprintf(card_name, sizeof(card_name), "Card_ID_%s", s_config.firmware_id);
+    struct { const char *name; const char *content; } files[3];
+    files[0].name = fw_name;
+    files[0].content = config_firmware_version();
+    files[1].name = mac_name;
+    files[1].content = mac_hex();
+    files[2].name = card_name;
+    files[2].content = s_config.firmware_id;
     char content[64];
     char full_path[80];
     esp_err_t ret = ESP_OK;
     for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++) {
-        snprintf(full_path, sizeof(full_path), "/sdcard/_%s", files[i].path);
+        snprintf(full_path, sizeof(full_path), "/sdcard/%s", files[i].name);
         snprintf(content, sizeof(content), "%s\n", files[i].content);
         if (write_file_if_changed(full_path, content) != ESP_OK) {
             ret = ESP_FAIL;
         }
     }
+    /* Remove stale identity files left by a previous firmware ID
+     * or firmware version (e.g. renaming BIRDHOUSE-01 ->
+     * HOMEKITCHEN-01 used to leave "Card_ID_BIRDHOUSE-01" behind,
+     * and upgrading left "_Firmware_v1.2.0" behind). Identity
+     * files are the "_"- and "Card_ID_"-prefixed regular files in
+     * the SD root, so any such file that is not one of the three
+     * just written is stale and is deleted -- EXCEPT "_MAC_"
+     * files. Those are a provenance record of every device that
+     * has ever used this card, so previous hardware numbers are
+     * preserved, not deleted. */
+    DIR *dir = opendir("/sdcard");
+    if (dir != NULL) {
+        struct dirent *ent;
+        while ((ent = readdir(dir)) != NULL) {
+            if (!(ent->d_name[0] == '_' && ent->d_name[1] != '\0') &&
+                strncmp(ent->d_name, "Card_ID_", 8) != 0) continue;
+            bool current = false;
+            for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++) {
+                if (strcmp(ent->d_name, files[i].name) == 0) { current = true; break; }
+            }
+            if (current) continue;
+            /* Preserve previous hardware numbers: "_MAC_XXXXXXXXXXXX". */
+            if (strncmp(ent->d_name, "_MAC_", 5) == 0 &&
+                strlen(ent->d_name) == 17) {
+                bool all_hex = true;
+                for (int i = 5; i < 17; i++) {
+                    char c = ent->d_name[i];
+                    if (!((c >= '0' && c <= '9') || (c >= 'A' && c <= 'F'))) { all_hex = false; break; }
+                }
+                if (all_hex) {
+                    ESP_LOGI(TAG, "Preserving previous MAC identity file %s", ent->d_name);
+                    continue;
+                }
+            }
+            if (snprintf(full_path, sizeof(full_path), "/sdcard/%s", ent->d_name) >= (int)sizeof(full_path)) {
+                continue; /* Name too long for our buffer; not an identity file */
+            }
+            struct stat st;
+            if (stat(full_path, &st) != 0 || S_ISDIR(st.st_mode)) continue;
+            if (remove(full_path) == 0) {
+                ESP_LOGI(TAG, "Removed stale identity file %s", ent->d_name);
+            } else {
+                ESP_LOGW(TAG, "Could not remove stale identity file %s (errno %d)",
+                         ent->d_name, errno);
+            }
+        }
+        closedir(dir);
+    }
     return ret;
 }
 
-/* True if active_log still belongs to the current firmware+hardware
- * IDs: "FID_YYYYMMDD_HID.csv". */
+/* True if active_log still belongs to the current firmware ID,
+ * firmware version and hardware ID (which embeds the MAC):
+ * "FID_v<version>_YYYYMMDD_HID.csv". Any of the three changing
+ * mints a new log file. */
 static bool active_log_matches_current_ids(void) {
     const char *hid = config_hardware_id();
-    char prefix[FIRMWARE_ID_MAX_LEN + 2];
+    const char *ver = config_firmware_version();
+    char prefix[FIRMWARE_ID_MAX_LEN + 2 + 32];
     char suffix[24 + 6];
-    snprintf(prefix, sizeof(prefix), "%s_", s_config.firmware_id);
+    snprintf(prefix, sizeof(prefix), "%s_v%s_", s_config.firmware_id, ver);
     snprintf(suffix, sizeof(suffix), "_%s.csv", hid);
     size_t plen = strlen(prefix), slen = strlen(suffix);
     return s_config.active_log[0] != '\0' &&
@@ -393,12 +490,15 @@ esp_err_t config_resolve_active_log(const char *utc_timestamp,
     /* First entry for these IDs: mint the file name from the UTC
      * date the log started and persist it so later wakes append here.
      * utc_timestamp is "YYYY-MM-DD HH:MM:SS"; the name uses the
-     * compact YYYYMMDD form, e.g. "FID_20261226_HID.csv". */
+     * compact YYYYMMDD form and carries the firmware ID, firmware
+     * version and hardware ID (MAC), e.g.
+     * "HOMEKITCHEN-01_v1.2.0_20261227_ESP32C3-10003BDCB594.csv". */
     int year = atoi(utc_timestamp);
     int mon = atoi(utc_timestamp + 5);
     int day = atoi(utc_timestamp + 8);
-    snprintf(s_config.active_log, sizeof(s_config.active_log), "%s_%04d%02d%02d_%s.csv",
-             s_config.firmware_id, year, mon, day, config_hardware_id());
+    snprintf(s_config.active_log, sizeof(s_config.active_log), "%s_v%s_%04d%02d%02d_%s.csv",
+             s_config.firmware_id, config_firmware_version(), year, mon, day,
+             config_hardware_id());
     if (config_save() != ESP_OK) {
         ESP_LOGW(TAG, "Could not persist new active_log '%s' (will re-mint next wake)",
                  s_config.active_log);
