@@ -24,13 +24,21 @@ typedef struct {
      * DST are derived from this; the DS3231 itself always stores
      * UTC. Unknown names fall back to UTC. */
     char timezone[TIMEZONE_MAX_LEN + 1];
-    /* Basename of the currently active log file (e.g.
-     * "HOMEKITCHEN-01_v1.2.0_20261227_ESP32C3-A1B2....csv"), or "" if no
-     * log has started yet. Persisted in config.json so the same
-     * file is reused across reboots/deep sleep until the firmware
-     * ID or version changes.
-     * The date is the UTC date of the first entry, YYYYMMDD. */
+    /* Basename of the MOST RECENT log file written (informational
+     * only). A brand-new file is minted on every power-on, so this
+     * is never reused -- it only records what the last wake wrote.
+     * READ-ONLY: editing it by hand does nothing; do not hand-edit
+     * this field (see "active_log_read_only": true in config.json).
+     * Format: "FID_v<version>_YYYYMMDD_HHMMSS_HID.csv". */
     char active_log[ACTIVE_LOG_MAX_LEN + 1];
+    /* Serial (USB console) verbosity: "none"/"error"/"warn"/
+     * "info"/"debug"/"verbose". Default "info". Applied by
+     * config_apply_log_levels() after config_load(). */
+    char log_level_serial[16];
+    /* On-card error-log verbosity (see event_log.c): same values.
+     * Default "warn" -- errors and important warnings only. The
+     * file cannot record levels above the serial level. */
+    char log_level_file[16];
     /* When true, the serial time-set prompt blocks at boot until a
      * time is entered (or 'q' to skip). A successful set clears this
      * flag and persists the change, so later boots skip the prompt.
@@ -99,14 +107,19 @@ bool config_wait_for_time_sync(void);
  * RAM but will revert from config.json on the next boot. */
 esp_err_t config_set_wait_for_time_sync(bool wait);
 
-/* Resolves the full path of the log file to append to for an entry
- * whose UTC timestamp is `utc_timestamp` ("YYYY-MM-DD HH:MM:SS").
- * Reuses config.active_log if it still matches the current firmware
- * ID, firmware version, and hardware ID (which embeds the MAC);
- * otherwise mints "FID_v<version>_YYYYMMDD_HID.csv" from
- * the UTC date, persists it as active_log, and returns its path
- * under /sdcard/logs/. An unusable timestamp yields
- * /sdcard/logs/nodate.csv and is NOT persisted. */
+/* Applies log_level_serial / log_level_file: sets the global
+ * esp_log level to max(serial, file) (the ESP_LOG macros gate on
+ * this before the event-log hook runs) and configures the file
+ * filter. Safe to call before event_log_init(). */
+void config_apply_log_levels(void);
+
+/* Resolves the full path of the log file for an entry whose UTC
+ * timestamp is `utc_timestamp` ("YYYY-MM-DD HH:MM:SS"). A NEW
+ * file is minted on every call (i.e. every power-on):
+ * "FID_v<version>_YYYYMMDD_HHMMSS_HID.csv" under /sdcard/logs/.
+ * The name is recorded in config.active_log (read-only, informational)
+ * and persisted best-effort. An unusable timestamp yields
+ * /sdcard/logs/nodate_<HID>.csv. */
 esp_err_t config_resolve_active_log(const char *utc_timestamp,
                                     char *out_path, size_t out_size);
 

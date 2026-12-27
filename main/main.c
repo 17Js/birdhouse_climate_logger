@@ -8,6 +8,7 @@
 #include "sd_card_manager.h"
 #include "rtc_manager.h"
 #include "config_manager.h"
+#include "event_log.h"
 #include "esp_sleep.h"
 
 static const char *TAG = "MAIN";
@@ -200,6 +201,7 @@ void app_main(void)
     bool config_ok = false;
     if (!sd_ok) {
         ESP_LOGE(TAG, "Failed to initialize SD card!");
+        ESP_LOGW(TAG, "No SD card: config.json (incl. wait_for_time_sync and log levels) cannot be read or cleared until the card is present");
     } else if (config_load() == ESP_OK) {
         config_ok = true;
         const app_config_t *cfg = config_get();
@@ -225,6 +227,13 @@ void app_main(void)
         // FATFS stamps file metadata from time(), which is epoch 0
         // until synced -- without this every file shows 1980.
         ds3231_sync_system_time();
+    }
+
+    /* Open this power-on's error log now that the system clock is
+     * synced from the RTC (filename timestamp) and config levels
+     * are applied. Events before this point were buffered in RAM. */
+    if (sd_ok && config_ok) {
+        event_log_init();
     }
 
 #if SERIAL_TIME_PROMPT_ENABLED

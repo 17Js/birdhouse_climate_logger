@@ -26,8 +26,13 @@ typedef struct {
     bme280_data_t bme280;
 } sensor_data_t;
 
+/* Single shared sentinel for every failed measurement (sensor or
+ * battery), so a failed read is distinguishable from a real value
+ * in the CSV. Do not invent per-module sentinels. */
+#define LOG_FAIL_VALUE (-999.0f)
+
 /* CSV row (see sd_card_manager.c for the format string). A failed
- * sensor leaves its fields at the -999.00 sentinel. */
+ * sensor leaves its fields at the LOG_FAIL_VALUE sentinel. */
 typedef struct {
     /* The DS3231 stores UTC; local time is derived from the
      * config timezone (DST-aware) at capture time. */
@@ -39,6 +44,9 @@ typedef struct {
     float bme280_humidity_rh;
     float bme280_pressure_hpa;
     float battery_voltage;
+    /* 1 if the RTC could not be read and both timestamps are the
+     * 1970-01-01 fallback; 0 otherwise. */
+    bool timestamp_fallback;
 } log_entry_t;
 
 /* Must be called after ds3231_init(): the I2C bus is owned by

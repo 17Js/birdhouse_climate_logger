@@ -1,4 +1,5 @@
 #include "power_management.h"
+#include "sensor_manager.h" /* LOG_FAIL_VALUE */
 #include "hardware_config.h"
 #include "driver/gpio.h"
 #include "esp_adc/adc_oneshot.h"
@@ -143,14 +144,14 @@ esp_err_t power_rail_safe_state(void) {
 float read_battery_voltage(void) {
     if (s_adc_handle == NULL) {
         ESP_LOGE(TAG, "ADC not initialized");
-        return 0.0f;
+        return LOG_FAIL_VALUE;
     }
 
     int raw = 0;
     esp_err_t ret = adc_oneshot_read(s_adc_handle, ADC_CHANNEL_0, &raw);
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "adc_oneshot_read failed: %s", esp_err_to_name(ret));
-        return 0.0f;
+        return LOG_FAIL_VALUE;
     }
 
     float voltage_adc;

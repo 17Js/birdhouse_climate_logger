@@ -73,14 +73,23 @@ esp_err_t sd_card_write_entry(const log_entry_t *entry) {
         ESP_LOGE(TAG, "Failed to create %s: errno %d", LOG_DIR, errno);
         return ESP_FAIL;
     }
+    /* Header goes in only when the file is new/empty: each file is
+     * minted fresh per power-on, so this runs once per file. */
+    struct stat st;
+    bool is_new = (stat(log_path, &st) != 0) || st.st_size == 0;
     FILE *f = fopen(log_path, "a");
     if (f == NULL) {
         ESP_LOGE(TAG, "Failed to open %s for writing", log_path);
         return ESP_FAIL;
     }
+    if (is_new) {
+        fprintf(f, "timestamp_utc,timestamp_local,sht41_temperature_c,sht41_humidity_rh,"
+                   "bme280_temperature_c,bme280_humidity_rh,bme280_pressure_hpa,battery_voltage,timestamp_fallback\n");
+    }
 
-    /* timestamp_utc,timestamp_local,sht41_temp,sht41_humidity,bme280_temp,bme280_humidity,bme280_pressure,battery_voltage */
-    int written = fprintf(f, "%s,%s,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f\n",
+    /* Failed measurements are LOG_FAIL_VALUE (-999.00); timestamp_fallback
+     * is 1 when both timestamps are the 1970-01-01 RTC-failure fallback. */
+    int written = fprintf(f, "%s,%s,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%d\n",
                           entry->timestamp_utc,
                           entry->timestamp_local,
                           entry->sht41_temperature_c,
@@ -88,7 +97,8 @@ esp_err_t sd_card_write_entry(const log_entry_t *entry) {
                           entry->bme280_temperature_c,
                           entry->bme280_humidity_rh,
                           entry->bme280_pressure_hpa,
-                          entry->battery_voltage);
+                          entry->battery_voltage,
+                          entry->timestamp_fallback ? 1 : 0);
     if (written < 0) {
         ESP_LOGE(TAG, "Failed to write log entry");
         fclose(f);

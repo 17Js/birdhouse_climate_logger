@@ -1,11 +1,14 @@
 #include "config_manager.h"
 #include "hardware_config.h"
 #include "esp_log.h"
+#include "esp_log_level.h"
+#include "event_log.h"
 #include "esp_mac.h"
 #include "esp_app_desc.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <errno.h>
 #include <time.h>
 #include <dirent.h>
@@ -43,6 +46,8 @@ static void config_set_defaults(void) {
     snprintf(s_config.firmware_id, sizeof(s_config.firmware_id), "%s", DEFAULT_FIRMWARE_ID);
     snprintf(s_config.timezone, sizeof(s_config.timezone), "%s", DEFAULT_TIMEZONE);
     s_config.sample_interval_min = DEEP_SLEEP_DURATION_MIN;
+    snprintf(s_config.log_level_serial, sizeof(s_config.log_level_serial), "info");
+    snprintf(s_config.log_level_file, sizeof(s_config.log_level_file), "warn");
 }
 
 static bool firmware_id_is_valid(const char *id) {
@@ -179,6 +184,31 @@ const char *config_timezone_posix(void) {
     return s_timezone_posix;
 }
 
+static esp_log_level_t parse_log_level(const char *name, esp_log_level_t fallback) {
+    if (name == NULL) return fallback;
+    if (strcasecmp(name, "none") == 0) return ESP_LOG_NONE;
+    if (strcasecmp(name, "error") == 0) return ESP_LOG_ERROR;
+    if (strcasecmp(name, "warn") == 0 || strcasecmp(name, "warning") == 0) return ESP_LOG_WARN;
+    if (strcasecmp(name, "info") == 0) return ESP_LOG_INFO;
+    if (strcasecmp(name, "debug") == 0) return ESP_LOG_DEBUG;
+    if (strcasecmp(name, "verbose") == 0) return ESP_LOG_VERBOSE;
+    ESP_LOGW(TAG, "Unknown log level '%s'; keeping '%s'", name, fallback == ESP_LOG_NONE ? "none" : "(previous)");
+    return fallback;
+}
+
+void config_apply_log_levels(void) {
+    esp_log_level_t serial = parse_log_level(s_config.log_level_serial, ESP_LOG_INFO);
+    esp_log_level_t file = parse_log_level(s_config.log_level_file, ESP_LOG_WARN);
+    /* ESP_LOG macros gate on this global level before the event-log
+     * hook runs, so the global level must be the max; the file
+     * filter in event_log.c then drops anything above the file level. */
+    esp_log_level_set("*", serial > file ? serial : file);
+    event_log_set_file_level(file);
+    ESP_LOGI(TAG, "Log levels: serial=%s file=%s (global=%d)",
+             s_config.log_level_serial, s_config.log_level_file,
+             (int)(serial > file ? serial : file));
+}
+
 /* Raw base MAC as 12 uppercase hex digits, e.g. "10003BDCB594".
  * "UNKNOWN" if esp_read_mac() fails. */
 static const char *mac_hex(void) {
@@ -226,13 +256,15 @@ esp_err_t config_save(void) {
         ESP_LOGE(TAG, "Failed to open %s for writing", tmp_path);
         return ESP_FAIL;
     }
-    fprintf(f, "{\n  \"firmware_id\": \"%s\",\n  \"sample_interval_min\": %g,\n  \"timezone\": \"%s\",\n  \"wait_for_time_sync\": %s,\n  \"awake_hold_sec\": %u",
+    fprintf(f, "{\n  \"firmware_id\": \"%s\",\n  \"sample_interval_min\": %g,\n  \"timezone\": \"%s\",\n  \"wait_for_time_sync\": %s,\n  \"awake_hold_sec\": %u,\n  \"log_level_serial\": \"%s\",\n  \"log_level_file\": \"%s\"", 
             s_config.firmware_id, s_config.sample_interval_min,
             s_config.timezone, s_config.wait_for_time_sync ? "true" : "false",
-            (unsigned int)s_config.awake_hold_sec);
-    if (s_config.active_log[0] != '\0') {
-        fprintf(f, ",\n  \"active_log\": \"%s\"", s_config.active_log);
-    }
+            (unsigned int)s_config.awake_hold_sec,
+            s_config.log_level_serial, s_config.log_level_file);
+    fprintf(f, ",\n  \"active_log_read_only\": true,\n  \"active_log\": \"%s\"", s_config.active_log);
+    /* active_log is firmware-managed and read-only: it records the
+     * most recent log file, but a new file is minted every power-on
+     * and editing this value by hand has no effect. */
     fprintf(f, "\n}\n");
     fflush(f);
     fclose(f);
@@ -265,6 +297,8 @@ esp_err_t config_load(void) {
         }
         s_loaded = true;
         config_apply_timezone();
+        config_apply_log_levels();
+        ESP_LOGI(TAG, "Config validation: defaults written (no config.json found)");
         return ret;
     }
 
@@ -325,6 +359,26 @@ esp_err_t config_load(void) {
         else if (hold > 3600) s_config.awake_hold_sec = 3600;
         else s_config.awake_hold_sec = (uint32_t)hold;
     }
+    char lvl[16];
+    if (json_get_string(buf, "log_level_serial", lvl, sizeof(lvl)) && lvl[0])
+        snprintf(s_config.log_level_serial, sizeof(s_config.log_level_serial), "%s", lvl);
+    if (json_get_string(buf, "log_level_file", lvl, sizeof(lvl)) && lvl[0])
+        snprintf(s_config.log_level_file, sizeof(s_config.log_level_file), "%s", lvl);
+    /* One-time validation summary (item 3): one line per field that
+     * was defaulted, clamped, or read from a legacy key, so a bad
+     * hand edit is visible at boot instead of silently ignored. */
+    char notes[256] = "";
+    if (!json_get_string(buf, "firmware_id", fid, sizeof(fid)) && !json_get_string(buf, "software_id", fid, sizeof(fid)))
+        strncat(notes, " firmware_id=defaulted;", sizeof(notes) - strlen(notes) - 1);
+    if (!have_interval) strncat(notes, " sample_interval_min=defaulted;", sizeof(notes) - strlen(notes) - 1);
+    if (have_interval && (interval < 0.05 || interval > 1440)) strncat(notes, " sample_interval_min=clamped;", sizeof(notes) - strlen(notes) - 1);
+    if (!json_get_string(buf, "timezone", tz, sizeof(tz))) strncat(notes, " timezone=defaulted;", sizeof(notes) - strlen(notes) - 1);
+    if (hold > 3600 || hold < 0) strncat(notes, " awake_hold_sec=clamped;", sizeof(notes) - strlen(notes) - 1);
+    if (s_config.awake_hold_sec > 0) {
+        ESP_LOGI(TAG, "awake_hold_sec=%u: device stays awake %u s after each cycle for programming; set 0 to sleep immediately",
+                 (unsigned int)s_config.awake_hold_sec, (unsigned int)s_config.awake_hold_sec);
+    }
+    if (notes[0]) ESP_LOGW(TAG, "Config validation:%s", notes);
 
     s_loaded = true;
     ESP_LOGI(TAG, "Config loaded: firmware_id=%s sample_interval_min=%g timezone=%s wait_for_time_sync=%s awake_hold_sec=%u%s%s",
@@ -333,6 +387,7 @@ esp_err_t config_load(void) {
              (unsigned int)s_config.awake_hold_sec,
              s_config.active_log[0] ? " active_log=" : "", s_config.active_log);
     config_apply_timezone();
+    config_apply_log_levels();
     return ESP_OK;
 }
 
@@ -445,59 +500,54 @@ esp_err_t config_ensure_identity_files(void) {
     return ret;
 }
 
-/* True if active_log still belongs to the current firmware ID,
- * firmware version and hardware ID (which embeds the MAC):
- * "FID_v<version>_YYYYMMDD_HID.csv". Any of the three changing
- * mints a new log file. */
-static bool active_log_matches_current_ids(void) {
-    const char *hid = config_hardware_id();
-    const char *ver = config_firmware_version();
-    char prefix[FIRMWARE_ID_MAX_LEN + 2 + 32];
-    char suffix[24 + 6];
-    snprintf(prefix, sizeof(prefix), "%s_v%s_", s_config.firmware_id, ver);
-    snprintf(suffix, sizeof(suffix), "_%s.csv", hid);
-    size_t plen = strlen(prefix), slen = strlen(suffix);
-    return s_config.active_log[0] != '\0' &&
-           strlen(s_config.active_log) > plen + slen &&
-           strncmp(s_config.active_log, prefix, plen) == 0 &&
-           strcmp(s_config.active_log + strlen(s_config.active_log) - slen, suffix) == 0;
-}
-
 esp_err_t config_resolve_active_log(const char *utc_timestamp,
                                     char *out_path, size_t out_size) {
     if (!s_loaded) {
         ESP_LOGE(TAG, "config_resolve_active_log called before config_load()");
         return ESP_ERR_INVALID_STATE;
     }
-    if (active_log_matches_current_ids()) {
-        snprintf(out_path, out_size, "/sdcard/logs/%s", s_config.active_log);
+    if (!timestamp_is_valid_date(utc_timestamp) || strlen(utc_timestamp) < 19) {
+        /* Fallback timestamp (1970-01-01 ...): still mint a unique
+         * file, but do not record it as the last good active_log. */
+        ESP_LOGW(TAG, "Unusable UTC timestamp '%s'; logging to nodate_%s.csv",
+                 utc_timestamp, config_hardware_id());
+        snprintf(out_path, out_size, "/sdcard/logs/nodate_%s.csv", config_hardware_id());
         return ESP_OK;
     }
-    if (!timestamp_is_valid_date(utc_timestamp)) {
-        /* Do not persist a nodate file as the active log -- the next
-         * wake with a sane RTC should mint a proper dated file. */
-        ESP_LOGW(TAG, "Unusable UTC timestamp '%s'; logging to nodate.csv", utc_timestamp);
-        snprintf(out_path, out_size, "/sdcard/logs/nodate.csv");
-        return ESP_OK;
+    /* A brand-new file on every power-on. The full UTC timestamp
+     * (YYYYMMDD_HHMMSS) makes the name unique across wakes on the
+     * same day; a _1/_2 suffix disambiguates two wakes in the same
+     * second. Format: FID_v<version>_YYYYMMDD_HHMMSS_HID.csv. */
+    int year = atoi(utc_timestamp), mon = atoi(utc_timestamp + 5), day = atoi(utc_timestamp + 8);
+    int hh = atoi(utc_timestamp + 11), mm = atoi(utc_timestamp + 14), ss = atoi(utc_timestamp + 17);
+    char base[192], candidate[192], full[224];
+    if (snprintf(base, sizeof(base), "%s_v%s_%04d%02d%02d_%02d%02d%02d_%s",
+                 s_config.firmware_id, config_firmware_version(), year, mon, day, hh, mm, ss,
+                 config_hardware_id()) >= (int)sizeof(base)) {
+        ESP_LOGE(TAG, "Log filename too long for firmware_id/version/hardware_id");
+        return ESP_FAIL;
     }
-    /* First entry for these IDs: mint the file name from the UTC
-     * date the log started and persist it so later wakes append here.
-     * utc_timestamp is "YYYY-MM-DD HH:MM:SS"; the name uses the
-     * compact YYYYMMDD form and carries the firmware ID, firmware
-     * version and hardware ID (MAC), e.g.
-     * "HOMEKITCHEN-01_v1.2.0_20261227_ESP32C3-10003BDCB594.csv". */
-    int year = atoi(utc_timestamp);
-    int mon = atoi(utc_timestamp + 5);
-    int day = atoi(utc_timestamp + 8);
-    snprintf(s_config.active_log, sizeof(s_config.active_log), "%s_v%s_%04d%02d%02d_%s.csv",
-             s_config.firmware_id, config_firmware_version(), year, mon, day,
-             config_hardware_id());
+    for (int suffix = 0; suffix <= 99; suffix++) {
+        int n = (suffix == 0) ? snprintf(candidate, sizeof(candidate), "%s.csv", base)
+                              : snprintf(candidate, sizeof(candidate), "%s_%d.csv", base, suffix);
+        if (n < 0 || (size_t)n >= sizeof(candidate)) {
+            ESP_LOGE(TAG, "Log filename too long");
+            return ESP_FAIL;
+        }
+        snprintf(full, sizeof(full), "/sdcard/logs/%s", candidate);
+        struct stat st;
+        if (stat(full, &st) != 0) break; /* Does not exist yet: mint it */
+    }
+    if (strlen(candidate) > ACTIVE_LOG_MAX_LEN) {
+        ESP_LOGE(TAG, "Log filename '%s' exceeds %d chars", candidate, ACTIVE_LOG_MAX_LEN);
+        return ESP_FAIL;
+    }
+    memcpy(s_config.active_log, candidate, strlen(candidate) + 1);
     if (config_save() != ESP_OK) {
-        ESP_LOGW(TAG, "Could not persist new active_log '%s' (will re-mint next wake)",
+        ESP_LOGW(TAG, "Could not persist active_log '%s' (read-only, informational)",
                  s_config.active_log);
-    } else {
-        ESP_LOGI(TAG, "New active log: %s", s_config.active_log);
     }
+    ESP_LOGI(TAG, "New log file (this power-on): %s", s_config.active_log);
     snprintf(out_path, out_size, "/sdcard/logs/%s", s_config.active_log);
     return ESP_OK;
 }

@@ -35,8 +35,8 @@ been written by an LLM.
 - **SD-card configuration** in `config.json` — firmware ID, sample
   interval, timezone, time-sync requests, and a programming hold window.
 - **Identity files** in the SD root identifying the firmware version,
-  the chip (MAC), and the firmware ID, plus a single log file per
-  firmware-ID / version / hardware-ID combination.
+  the chip (MAC), and the firmware ID, plus a new timestamped log
+  file per power-on and a separate `logs/errors/` error log.
 - **Serial time setting** — set the RTC from the USB terminal, manually
   or with `tools/set_time.py`.
 
@@ -95,12 +95,13 @@ firmware writes a default `config.json` if none exists.
 
 ```
 /sdcard/
-├── _Firmware_v1.3.0          extensionless identity files (see below)
+├── _Firmware_v1.4.0          extensionless identity files (see below)
 ├── _MAC_10003BDCB594
 ├── _Card_ID_HOMEKITCHEN-01
 ├── config.json
 └── logs/
-    └── HOMEKITCHEN-01_v1.3.0_20261227_ESP32C3-10003BDCB594.csv
+    ├── HOMEKITCHEN-01_v1.4.0_20261227_060726_ESP32C3-10003BDCB594.csv  (one per power-on)
+    └── errors/               error/warning log (one per power-on)
 ```
 
 ### Identity files (SD root)
@@ -119,40 +120,49 @@ makes them sort before `config.json` and `logs/`.
 
 ### Log files
 
-One log file per firmware ID + firmware version + hardware ID, under
-`logs/`:
+A **new log file on every power-on**, under `logs/`:
 
 ```
-<FIRMWARE_ID>_v<version>_YYYYMMDD_<HARDWARE_ID>.csv
+<FIRMWARE_ID>_v<version>_YYYYMMDD_HHMMSS_<HARDWARE_ID>.csv
 ```
 
-`YYYYMMDD` is the **UTC date of the file's first entry**. The current
-active log is persisted as `active_log` in `config.json`, so the same
-file is reused across reboots until the firmware ID, firmware version,
-or hardware ID changes. (The hardware ID embeds the MAC, so moving the
-card to a different chip starts a new log.) If a timestamp is unusable,
-the row goes to `logs/nodate.csv` and is not persisted.
+`YYYYMMDD_HHMMSS` is the **UTC timestamp of the entry**, so files
+never collide across wakes on the same day. The most recent name is
+recorded in `config.json` as `active_log`, but it is **read-only and
+informational only** (`"active_log_read_only": true`) — editing it
+has no effect. A timestamp that cannot be parsed goes to
+`logs/nodate_<HARDWARE_ID>.csv`.
+
+### Error log
+
+Separate from the data CSVs, in `logs/errors/`, one file per
+power-on: `error_YYYYMMDD_HHMMSS_<HARDWARE_ID>.txt`. It contains
+only errors and important warnings (the `log_level_file` verbosity
+level, default `"warn"`) — routine lifecycle chatter stays on
+serial only. Events before the SD card is ready are buffered in RAM
+and flushed when the file opens; events with no SD card are dropped
+from the file (serial still shows them).
 
 ### Log format
 
-No header row. One row per wake, eight comma-separated fields:
+A header row, then one row per wake:
 
 ```
-timestamp_utc,timestamp_local,sht41_temperature,sht41_humidity,bme280_temperature,bme280_humidity,bme280_pressure,battery_voltage
-2026-12-27 06:07:26,2026-12-27 01:07:26,22.74,43.15,22.61,36.43,1004.51,4.51
+timestamp_utc,timestamp_local,sht41_temperature_c,sht41_humidity_rh,bme280_temperature_c,bme280_humidity_rh,bme280_pressure_hpa,battery_voltage,timestamp_fallback
+2026-12-27 06:07:26,2026-12-27 01:07:26,22.74,43.15,22.61,36.43,1004.51,4.51,0
 ```
 
 | Column | Unit | Notes |
 | :--- | :--- | :--- |
 | `timestamp_utc` | `YYYY-MM-DD HH:MM:SS` | From the DS3231, always UTC |
 | `timestamp_local` | `YYYY-MM-DD HH:MM:SS` | Same instant, in the configured timezone (DST-aware) |
-| `sht41_temperature` / `sht41_humidity` | °C / %RH | |
-| `bme280_temperature` / `bme280_humidity` / `bme280_pressure` | °C / %RH / hPa | |
+| `sht41_temperature_c` / `sht41_humidity_rh` | °C / %RH | |
+| `bme280_temperature_c` / `bme280_humidity_rh` / `bme280_pressure_hpa` | °C / %RH / hPa | |
 | `battery_voltage` | V | At the divider input |
+| `timestamp_fallback` | 0 / 1 | `1` when the RTC could not be read and both timestamps are the `1970-01-01 00:00:00` fallback |
 
-All numeric fields use two decimal places. A failed sensor's fields
-are `-999.00`. If the RTC cannot be read, the timestamp falls back to
-`1970-01-01 00:00:00`.
+All numeric fields use two decimal places. Any failed measurement
+(sensor or battery) is the shared sentinel `-999.00`.
 
 ## Configuration
 
@@ -167,18 +177,24 @@ log. Invalid or missing fields fall back to defaults.
   "timezone": "America/New_York",
   "wait_for_time_sync": false,
   "awake_hold_sec": 5,
-  "active_log": "HOMEKITCHEN-01_v1.3.0_20261227_ESP32C3-10003BDCB594.csv"
+  "log_level_serial": "info",
+  "log_level_file": "warn",
+  "active_log_read_only": true,
+  "active_log": "HOMEKITCHEN-01_v1.4.0_20261227_060726_ESP32C3-10003BDCB594.csv"
 }
 ```
 
 | Key | Type | Default | Meaning |
 | :--- | :--- | :--- | :--- |
-| `firmware_id` | string | `BIRDHOUSE-01` | Card/installation ID. Used in the `_Card_ID_*` file and log filenames. No `/ \ : * ? " < > \|`, control characters, or leading/trailing whitespace; max 31 chars. Changing it (without touching `active_log`) starts a new log. |
+| `firmware_id` | string | `BIRDHOUSE-01` | Card/installation ID. Used in the `_Card_ID_*` file and log filenames. No `/ \ : * ? " < > \|`, control characters, or leading/trailing whitespace; max 31 chars. Changing it starts a new log file on the next wake (one is minted every wake anyway). |
 | `sample_interval_min` | number | `1.0` | Minutes between samples; fractional values allowed (`0.5` = 30 s). Clamped to `0.05`–`1440`. |
 | `timezone` | string | `America/New_York` | IANA-style name from the built-in table (below) or a raw POSIX TZ string. Unknown names fall back to UTC. |
 | `wait_for_time_sync` | bool | `false` | When `true`, the device blocks at a serial time-set prompt on boot. Cleared automatically after a successful set or a `c` keypress. |
 | `awake_hold_sec` | number | `0` | Seconds to stay awake (USB up) after each cycle before deep sleep — a programming window so flashing doesn't race a sub-second wake. Clamped to `0`–`3600`. |
-| `active_log` | string | *(firmware-managed)* | Basename of the current log file. Normally don't edit; deleting it forces a new log on the next wake. |
+| `log_level_serial` | string | `"info"` | Serial verbosity: `"none"`/`"error"`/`"warn"`/`"info"`/`"debug"`/`"verbose"`. |
+| `log_level_file` | string | `"warn"` | On-card error-log verbosity, same values. Cannot record levels above `log_level_serial`. |
+| `active_log_read_only` | bool | `true` | Marker only: `active_log` is firmware-managed. Editing `active_log` by hand has no effect. |
+| `active_log` | string | *(firmware-managed, read-only)* | Basename of the most recent log file. A new file is minted on every power-on regardless. |
 
 Built-in timezone names: `UTC`, `Etc/UTC`, `America/New_York`,
 `America/Chicago`, `America/Denver`, `America/Los_Angeles`,

@@ -14,7 +14,7 @@ static const char *TAG = "SENSOR_MGMT";
 /* Sentinel written to the CSV when a sensor fails, so a failed read is
  * distinguishable from a real (or stub) value instead of silently
  * logging plausible-looking numbers. */
-#define SENSOR_FAIL_VALUE   (-999.0f)
+#define SENSOR_FAIL_VALUE   LOG_FAIL_VALUE /* shared sentinel: sensor_manager.h */
 
 /* ---------------- SHT41 (addr 0x44) ---------------- */
 #define SHT41_ADDR          0x44
@@ -390,6 +390,7 @@ esp_err_t sensor_mgmt_read_all(sensor_data_t *data, log_entry_t *entry) {
     entry->bme280_humidity_rh = data->bme280.humidity_rh;
     entry->bme280_pressure_hpa = data->bme280.pressure_hpa;
     entry->battery_voltage = read_battery_voltage();
+    entry->timestamp_fallback = false;
 
     /* DS3231 holds UTC. Derive local time from the epoch with
      * localtime_r(), which applies the config timezone (incl. DST)
@@ -403,11 +404,13 @@ esp_err_t sensor_mgmt_read_all(sensor_data_t *data, log_entry_t *entry) {
             format_timestamp(&utc_out, entry->timestamp_utc, sizeof(entry->timestamp_utc));
             format_timestamp(&local_out, entry->timestamp_local, sizeof(entry->timestamp_local));
         } else {
+            entry->timestamp_fallback = true;
             ESP_LOGW(TAG, "Time conversion failed, using fallback timestamps");
             snprintf(entry->timestamp_utc, sizeof(entry->timestamp_utc), "1970-01-01 00:00:00");
             snprintf(entry->timestamp_local, sizeof(entry->timestamp_local), "1970-01-01 00:00:00");
         }
     } else {
+        entry->timestamp_fallback = true;
         ESP_LOGW(TAG, "Failed to read RTC time (%s), using fallback timestamps",
                  esp_err_to_name(ret));
         snprintf(entry->timestamp_utc, sizeof(entry->timestamp_utc), "1970-01-01 00:00:00");
