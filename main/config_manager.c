@@ -40,7 +40,7 @@ static void config_set_defaults(void) {
     memset(&s_config, 0, sizeof(s_config));
     snprintf(s_config.software_id, sizeof(s_config.software_id), "%s", DEFAULT_SOFTWARE_ID);
     snprintf(s_config.timezone, sizeof(s_config.timezone), "%s", DEFAULT_TIMEZONE);
-    s_config.sample_interval_sec = DEEP_SLEEP_DURATION_SEC;
+    s_config.sample_interval_min = DEEP_SLEEP_DURATION_MIN;
 }
 
 static bool software_id_is_valid(const char *id) {
@@ -114,6 +114,10 @@ static int json_get_bool(const char *buf, const char *key, bool *out) {
     if (strncmp(p, "true", 4) == 0) { *out = true; return 1; }
     if (strncmp(p, "false", 5) == 0) { *out = false; return 1; }
     return 0;
+}
+
+double config_sample_interval_min(void) {
+    return s_config.sample_interval_min;
 }
 
 bool config_wait_for_time_sync(void) {
@@ -201,8 +205,8 @@ esp_err_t config_save(void) {
         ESP_LOGE(TAG, "Failed to open %s for writing", tmp_path);
         return ESP_FAIL;
     }
-    fprintf(f, "{\n  \"software_id\": \"%s\",\n  \"sample_interval_sec\": %lu,\n  \"timezone\": \"%s\",\n  \"wait_for_time_sync\": %s",
-            s_config.software_id, (unsigned long)s_config.sample_interval_sec,
+    fprintf(f, "{\n  \"software_id\": \"%s\",\n  \"sample_interval_min\": %g,\n  \"timezone\": \"%s\",\n  \"wait_for_time_sync\": %s",
+            s_config.software_id, s_config.sample_interval_min,
             s_config.timezone, s_config.wait_for_time_sync ? "true" : "false");
     if (s_config.active_log[0] != '\0') {
         fprintf(f, ",\n  \"active_log\": \"%s\"", s_config.active_log);
@@ -259,11 +263,11 @@ esp_err_t config_load(void) {
         }
     }
     double interval = 0;
-    if (json_get_number(buf, "sample_interval_sec", &interval)) {
-        /* Clamp: a 0-second interval would spin the load rail. */
-        if (interval < 10) s_config.sample_interval_sec = 10;
-        else if (interval > 86400) s_config.sample_interval_sec = 86400;
-        else s_config.sample_interval_sec = (uint32_t)interval;
+    if (json_get_number(buf, "sample_interval_min", &interval)) {
+        /* Clamp: a too-short interval would spin the load rail. */
+        if (interval < 0.05) s_config.sample_interval_min = 0.05;
+        else if (interval > 1440) s_config.sample_interval_min = 1440;
+        else s_config.sample_interval_min = interval;
     }
     char tz[TIMEZONE_MAX_LEN + 1];
     if (json_get_string(buf, "timezone", tz, sizeof(tz))) {
@@ -279,8 +283,8 @@ esp_err_t config_load(void) {
     }
 
     s_loaded = true;
-    ESP_LOGI(TAG, "Config loaded: software_id=%s sample_interval_sec=%lu timezone=%s wait_for_time_sync=%s%s%s",
-             s_config.software_id, (unsigned long)s_config.sample_interval_sec,
+    ESP_LOGI(TAG, "Config loaded: software_id=%s sample_interval_min=%g timezone=%s wait_for_time_sync=%s%s%s",
+             s_config.software_id, s_config.sample_interval_min,
              s_config.timezone, s_config.wait_for_time_sync ? "true" : "false",
              s_config.active_log[0] ? " active_log=" : "", s_config.active_log);
     config_apply_timezone();
@@ -329,11 +333,6 @@ esp_err_t config_ensure_identity_files(void) {
     char full_path[80];
     esp_err_t ret = ESP_OK;
     for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++) {
-        /* Remove pre-underscore versions from earlier firmware. */
-        snprintf(full_path, sizeof(full_path), "/sdcard/%s", files[i].path);
-        remove(full_path);
-        snprintf(full_path, sizeof(full_path), "/sdcard/0-%s", files[i].path);
-        remove(full_path);
         snprintf(full_path, sizeof(full_path), "/sdcard/_%s", files[i].path);
         snprintf(content, sizeof(content), "%s\n", files[i].content);
         if (write_file_if_changed(full_path, content) != ESP_OK) {

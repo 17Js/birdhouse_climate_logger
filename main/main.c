@@ -8,8 +8,36 @@
 #include "sd_card_manager.h"
 #include "rtc_manager.h"
 #include "config_manager.h"
+#include "esp_sleep.h"
 
 static const char *TAG = "MAIN";
+
+/* Power down every peripheral, then enter deep sleep for the
+ * configured sample interval. All deinits are idempotent and
+ * null-guarded, so this is safe from any point in app_main(),
+ * including init-failure paths -- a failed wake retries on the
+ * next interval instead of leaving the device powered. The rail
+ * pins are already high-Z with pull-ups disabled by
+ * power_rail_off(), and the default sleep GPIO configuration
+ * isolates all pins, so nothing back-feeds the dead load rail.
+ * Does not return. */
+static void __attribute__((__noreturn__)) shutdown_and_sleep(void) {
+    sd_card_deinit();
+    sensor_mgmt_deinit();
+    ds3231_deinit();
+    power_rail_off();
+
+    double minutes = config_sample_interval_min();
+    if (!(minutes > 0)) { /* config never loaded / invalid */
+        minutes = DEEP_SLEEP_DURATION_MIN;
+    }
+    uint64_t duration_us = (uint64_t)(minutes * 60.0 * 1.0e6 + 0.5);
+    ESP_LOGI(TAG, "Lifecycle cycle complete. Deep sleep for %g min (%llu us)",
+             minutes, (unsigned long long)duration_us);
+    fflush(stdout);
+    esp_sleep_enable_timer_wakeup(duration_us);
+    esp_deep_sleep_start();
+}
 
 #if SERIAL_TIME_PROMPT_ENABLED
 /* Read one line from the USB Serial/JTAG console, retrying on
@@ -121,18 +149,23 @@ static void maybe_set_time_from_serial(void) {
 
 void app_main(void)
 {
-    ESP_LOGI(TAG, "Starting Birdhouse Climate Logger Lifecycle Test...");
+    uint32_t wake_causes = esp_sleep_get_wakeup_causes();
+    ESP_LOGI(TAG, "Starting Birdhouse Climate Logger (wakeup causes: 0x%lx)",
+             (unsigned long)wake_causes);
+    if (wake_causes & (1ULL << ESP_SLEEP_WAKEUP_TIMER)) {
+        ESP_LOGI(TAG, "Woke from deep-sleep timer");
+    }
 
     // 1. Initialize Power Management
     if (power_mgmt_init() != ESP_OK) {
         ESP_LOGE(TAG, "Failed to initialize power management!");
-        return;
+        shutdown_and_sleep();
     }
 
     // 2. Power On Load Rail
     if (power_rail_on() != ESP_OK) {
         ESP_LOGE(TAG, "Failed to power on Load Rail!");
-        return;
+        shutdown_and_sleep();
     }
 
     // 3. Initialize SD Card, then load config.json (applies the
@@ -143,9 +176,9 @@ void app_main(void)
     } else if (config_load() == ESP_OK) {
         config_ensure_identity_files();
         const app_config_t *cfg = config_get();
-        ESP_LOGI(TAG, "Identity: SID=%s HID=%s version=%s interval=%lu s timezone=%s (%s)",
+        ESP_LOGI(TAG, "Identity: SID=%s HID=%s version=%s interval=%g min timezone=%s (%s)",
                  cfg->software_id, config_hardware_id(), config_software_version(),
-                 (unsigned long)cfg->sample_interval_sec, cfg->timezone,
+                 cfg->sample_interval_min, cfg->timezone,
                  config_timezone_posix());
     }
 
@@ -185,12 +218,6 @@ void app_main(void)
         ESP_LOGE(TAG, "Failed to read sensor data!");
     }
 
-    // 7. Power Down: tear buses down first, then drop the rail (which
-    //    also drops all rail pins to high-Z with pull-ups disabled).
-    sd_card_deinit();
-    sensor_mgmt_deinit();
-    ds3231_deinit();
-    power_rail_off();
-
-    ESP_LOGI(TAG, "Lifecycle cycle complete. Entering Deep Sleep (Simulated).");
+    // 7. Power down and deep sleep for the sample interval.
+    shutdown_and_sleep();
 }

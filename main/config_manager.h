@@ -14,7 +14,10 @@
 
 typedef struct {
     char software_id[SOFTWARE_ID_MAX_LEN + 1];
-    uint32_t sample_interval_sec;
+    /* Minutes between samples (fractional, e.g. 0.5 = every 30 s),
+     * from "sample_interval_min" in config.json. Clamped to
+     * 0.05..1440 minutes on load. */
+    double sample_interval_min;
     /* Timezone name as written in config.json: an IANA-style name
      * ("America/New_York") resolved via a built-in table, or a raw
      * POSIX TZ string ("EST5EDT,M3.2.0/2,M11.1.0/2"). Local time and
@@ -71,6 +74,9 @@ const char *config_software_version(void);
  * Contents are the ID/version string plus a newline. Must be called
  * after config_load(). */
 esp_err_t config_ensure_identity_files(void);
+
+/* Sample interval in minutes (config.sample_interval_min). */
+double config_sample_interval_min(void);
 
 /* Current value of wait_for_time_sync. */
 bool config_wait_for_time_sync(void);
