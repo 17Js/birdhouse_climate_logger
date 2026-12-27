@@ -419,7 +419,7 @@ esp_err_t config_load(void) {
         snprintf(s_config.log_level_serial, sizeof(s_config.log_level_serial), "%s", lvl);
     if (json_get_string(buf, "log_level_file", lvl, sizeof(lvl)) && lvl[0])
         snprintf(s_config.log_level_file, sizeof(s_config.log_level_file), "%s", lvl);
-    /* One-time validation summary (item 3): one line per field that
+    /* One-time validation summary: one line per field that
      * was defaulted, clamped, or read from a legacy key, so a bad
      * hand edit is visible at boot instead of silently ignored. */
     char notes[256] = "";

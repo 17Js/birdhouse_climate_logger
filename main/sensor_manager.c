@@ -74,9 +74,9 @@ static esp_err_t read_sht41(sht41_data_t *data) {
     if (s_sht41_handle == NULL) return ESP_ERR_INVALID_STATE;
     uint8_t buf[6] = {0}; /* T msb, T lsb, CRC, RH msb, RH lsb, CRC */
     /* Retry the whole command+read cycle on NACK, timeout, and CRC
-     * failure alike: the marginal bus high level (~1.92 V without the
-     * 2.2k pull-ups) corrupts bits as well as dropping ACKs. Margin
-     * over the 11 ms max measurement time is included in the delay. */
+     * failure alike: a marginal bus can corrupt bits as well as
+     * dropping ACKs. The delay covers the 11 ms max measurement
+     * time plus margin. */
     for (int attempt = 0; attempt < 3; attempt++) {
         uint8_t cmd = SHT41_CMD_MEASURE;
         esp_err_t ret = i2c_master_transmit(s_sht41_handle, &cmd, 1, I2C_TIMEOUT_MS);
@@ -88,7 +88,7 @@ static esp_err_t read_sht41(sht41_data_t *data) {
             goto good_read;
         }
         /* Per-attempt detail at debug only: a first-attempt miss is
-         * routine on a marginal bus and was cluttering errors.log.
+         * routine on a marginal bus and was cluttering the error log.
          * The final failure is still ESP_LOGE below. */
         ESP_LOGD(TAG, "SHT41: attempt %d failed (%s) raw=%02X %02X %02X %02X %02X %02X calcCRC=%02X/%02X",
                  attempt + 1, esp_err_to_name(ret), buf[0], buf[1], buf[2], buf[3], buf[4], buf[5],
@@ -293,9 +293,7 @@ static esp_err_t read_bme280(bme280_data_t *data) {
     int32_t t_fine = bme280_compensate_temperature(adc_t);
     int32_t temp_c_x100 = (t_fine * 5 + 128) >> 8;
 
-    /* Pressure compensation, Bosch datasheet int32 version. Returns Pa.
-     * (The previous hand-rolled version omitted the 1048576-adc_P term
-     * and the dig_P1 scaling, giving ~67836 hPa.) */
+    /* Pressure compensation, Bosch datasheet int32 version. Returns Pa. */
     int32_t var1 = (t_fine >> 1) - 64000;
     int32_t var2 = (((var1 >> 2) * (var1 >> 2)) >> 11) * (int32_t)s_dig_p6;
     var2 = var2 + ((var1 * (int32_t)s_dig_p5) << 1);

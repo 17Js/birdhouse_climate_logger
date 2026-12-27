@@ -90,9 +90,8 @@ static void maybe_set_time_from_serial(void) {
     }
     ESP_LOGI(TAG, "wait_for_time_sync=true; waiting for time update");
     /* stdin is the native USB Serial/JTAG console (see
-     * sdkconfig.defaults), so fgets() blocks until the user types.
-     * (With the console on UART0 this read returned immediately,
-     * making the prompt skip itself in ~20 ms.) */
+     * sdkconfig.defaults), so the blocking read below waits for
+     * the user to type instead of returning immediately. */
     for (;;) {
         struct tm utc_tm;
         if (ds3231_get_time(&utc_tm) == ESP_OK) {
@@ -195,7 +194,7 @@ void app_main(void)
     //     CSV, no config/identity writes, and no error-log file
     //     (event_log_init() never runs). The LED (GPIO 8, driven
     //     directly by the ESP32, not the load rail) stays lit
-    //     through the awake_hold window, then the device sleeps
+    //     through the fixed 5 s hold below, then the device sleeps
     //     and re-checks the switch on the next wake.
     ESP_LOGI(TAG, "SD-disable switch GPIO %d level = %d (%s)", GPIO_SD_DISABLE_PIN, gpio_get_level(GPIO_SD_DISABLE_PIN), sd_write_disabled() ? "DISABLED" : "enabled");
     if (sd_write_disabled()) {
@@ -218,8 +217,8 @@ void app_main(void)
         shutdown_and_sleep();
     }
 
-    // 3. Initialize SD Card, then load config.json (applies the
-    //    timezone). Identity files are written later, after the
+    // 3. Initialize SD Card, then load config.json (which applies
+    //    the timezone). Identity files are written later, after the
     //    system clock has been synced from the RTC, so their FAT
     //    metadata timestamps are real instead of 1980.
     /* SD mount with retries: a card that is still settling (or a

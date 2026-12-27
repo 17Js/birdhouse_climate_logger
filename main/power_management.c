@@ -55,13 +55,10 @@ esp_err_t power_mgmt_init(void) {
     }
 
     /* Onboard LED (GPIO 8): output, default OFF. ACTIVE-LOW on
-     * this Super Mini (GPIO 8 low = LED on, high = off): LED anode
-     * to 3.3 V via a resistor, cathode to GPIO 8. Confirmed live:
-     * with GPIO 8 driven high the LED flashed only during init
-     * (driven low) and went dark once status_led_set(true) ran.
-     * Must be configured here, not in
-     * power_rail_safe_state(), which would force it back to a
-     * high-Z input. */
+     * this Super Mini (GPIO 8 low = LED on, high = off): the LED
+     * anode goes to 3.3 V via a resistor, cathode to GPIO 8.
+     * Must be configured here, not in power_rail_safe_state(),
+     * which would force it back to a high-Z input. */
     gpio_config_t led_conf = {
         .pin_bit_mask = (1ULL << GPIO_STATUS_LED_PIN),
         .mode = GPIO_MODE_OUTPUT,

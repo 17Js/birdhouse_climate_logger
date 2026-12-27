@@ -27,9 +27,9 @@
 #define GPIO_I2C_SCL_PIN            3
 #define GPIO_I2C_SDA_PIN            1
 
-/* Legacy I2C pins, now unused. GPIO 9 stays high-Z in
- * power_rail_safe_state(); GPIO 8 is the Super Mini's onboard LED. */
-#define GPIO_LEGACY_I2C_SCL_PIN     8
+/* Legacy I2C SDA (GPIO 9), now unused: power_rail_safe_state()
+ * still drops it to high-Z in case a stray wire to the old wiring
+ * is left in place. GPIO 8 is the Super Mini's onboard LED. */
 #define GPIO_LEGACY_I2C_SDA_PIN     9
 
 // SD-write disable switch (active HIGH, internal pull-down)

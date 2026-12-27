@@ -32,9 +32,9 @@ static uint8_t decimal_to_bcd(uint8_t val) {
 }
 
 esp_err_t ds3231_init(void) {
-    /* rtc_manager owns the shared I2C bus (GPIO 8/9); sensor drivers
-     * should reuse this bus via i2c_master_bus_add_device() instead of
-     * creating their own. */
+    /* rtc_manager owns the shared I2C bus (SDA=GPIO 1, SCL=GPIO 3);
+     * sensor drivers add their devices to this bus via
+     * i2c_master_bus_add_device() instead of creating their own. */
     i2c_master_bus_config_t bus_cfg = {
         .i2c_port = I2C_NUM_0,
         .sda_io_num = GPIO_I2C_SDA_PIN,

@@ -13,8 +13,9 @@ typedef struct {
     float humidity_rh;
 } sht41_data_t;
 
-/* BME280: temperature + relative humidity + pressure. Its humidity
- * oversampling must be enabled (CONFIG osrs_h) or adc_H is invalid. */
+/* BME280: temperature + relative humidity + pressure. Humidity
+ * oversampling must be enabled in the ctrl_hum register (0xF2),
+ * or adc_H stays at the 0x8000 "no measurement" sentinel. */
 typedef struct {
     float temperature_c;
     float humidity_rh;

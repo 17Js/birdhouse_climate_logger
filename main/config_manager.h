@@ -77,7 +77,7 @@ typedef struct {
     bool debug_console;
     /* Size cap for the /sdcard/logs/errors_v<version>_<HID>.log file. When
      * appending would exceed it, the old file is rotated to
-     * errors.log.1 (replacing any previous backup) and a fresh
+     * "<name>.1" (replacing any previous backup) and a fresh
      * log starts. Default 65536 bytes. Clamped to 4096..1048576. */
     uint32_t error_log_max_bytes;
 } app_config_t;
@@ -132,11 +132,11 @@ uint32_t config_awake_hold_sec(void);
 /* Seconds to hold awake after an SD mount failure
  * (config.sd_fail_hold_sec; default 10, used even if the config
  * itself could not be loaded because there is no card). */
+uint32_t config_sd_fail_hold_sec(void);
+
 /* Size cap (bytes) for the /sdcard/logs/errors_v<version>_<HID>.log file (default 65536,
  * used even before config_load()). */
 uint32_t config_error_log_max_bytes(void);
-
-uint32_t config_sd_fail_hold_sec(void);
 
 /* Current value of wait_for_time_sync. */
 bool config_wait_for_time_sync(void);

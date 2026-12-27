@@ -13,7 +13,7 @@
  * wall-clock timestamp (local time per the config timezone, or
  * uptime before the system clock is synced from the RTC). When
  * the file reaches config.error_log_max_bytes (default 65536) it
- * is rotated to errors.log.1 (replacing any previous backup) and
+ * is rotated to "<name>.1" (replacing any previous backup) and
  * a fresh log starts, so it cannot grow without bound. Only
  * events at or above the configured file level (default "warn")
  * are written -- errors and important warnings, not routine
@@ -38,8 +38,8 @@ esp_log_level_t event_log_file_level(void);
 
 /* Install the log hook and flush any pre-init buffered events.
  * Must be called after sd_card_init() and config_load(). No file
- * is created by this call. No-op (returns ESP_ERR_INVALID_STATE)
- * if already initialised. Returns ESP_FAIL if the logs directory
+ * is created by this call. No-op (returns ESP_OK) if already
+ * initialised. Returns ESP_FAIL if the logs directory
  * cannot be created; logging continues on serial only. */
 esp_err_t event_log_init(void);
 

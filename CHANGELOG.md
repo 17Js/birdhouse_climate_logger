@@ -4,6 +4,12 @@ All notable changes to the Birdhouse Climate Logger firmware are
 documented here. Versioning is semantic: MAJOR = breaking change,
 MINOR = new features, PATCH = bug fixes only.
 
+## [1.6.1] — 2026-12-27
+
+- **Documentation cleanup.** Corrected stale comments (I2C pins,
+  BME280 humidity register, error-log rotation name) and removed
+  an unused legacy pin macro. No behaviour change.
+
 ## [1.6.0] — 2026-12-27
 
 - **SD-write disable switch (GPIO 4).** Connect GPIO 4 to 3.3 V
