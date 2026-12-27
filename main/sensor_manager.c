@@ -391,18 +391,27 @@ esp_err_t sensor_mgmt_read_all(sensor_data_t *data, log_entry_t *entry) {
     entry->bme280_pressure_hpa = data->bme280.pressure_hpa;
     entry->battery_voltage = read_battery_voltage();
 
-    struct tm time_info;
-    esp_err_t ret = ds3231_get_time(&time_info);
+    /* DS3231 holds UTC. Derive local time from the epoch with
+     * localtime_r(), which applies the config timezone (incl. DST)
+     * installed by config_apply_timezone(). */
+    struct tm utc_tm;
+    esp_err_t ret = ds3231_get_time(&utc_tm);
     if (ret == ESP_OK) {
-        if (strftime(entry->timestamp, sizeof(entry->timestamp),
-                     "%Y-%m-%d %H:%M:%S", &time_info) == 0) {
-            ESP_LOGW(TAG, "strftime failed, using fallback timestamp");
-            snprintf(entry->timestamp, sizeof(entry->timestamp), "1970-01-01 00:00:00");
+        time_t epoch = utc_tm_to_epoch(&utc_tm);
+        struct tm utc_out, local_out;
+        if (gmtime_r(&epoch, &utc_out) != NULL && localtime_r(&epoch, &local_out) != NULL) {
+            format_timestamp(&utc_out, entry->timestamp_utc, sizeof(entry->timestamp_utc));
+            format_timestamp(&local_out, entry->timestamp_local, sizeof(entry->timestamp_local));
+        } else {
+            ESP_LOGW(TAG, "Time conversion failed, using fallback timestamps");
+            snprintf(entry->timestamp_utc, sizeof(entry->timestamp_utc), "1970-01-01 00:00:00");
+            snprintf(entry->timestamp_local, sizeof(entry->timestamp_local), "1970-01-01 00:00:00");
         }
     } else {
-        ESP_LOGW(TAG, "Failed to read RTC time (%s), using fallback timestamp",
+        ESP_LOGW(TAG, "Failed to read RTC time (%s), using fallback timestamps",
                  esp_err_to_name(ret));
-        snprintf(entry->timestamp, sizeof(entry->timestamp), "1970-01-01 00:00:00");
+        snprintf(entry->timestamp_utc, sizeof(entry->timestamp_utc), "1970-01-01 00:00:00");
+        snprintf(entry->timestamp_local, sizeof(entry->timestamp_local), "1970-01-01 00:00:00");
     }
     return ESP_OK;
 }

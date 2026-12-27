@@ -144,6 +144,25 @@ esp_err_t ds3231_get_time(struct tm *tm) {
     return ESP_OK;
 }
 
+time_t utc_tm_to_epoch(const struct tm *utc_tm) {
+    /* Days from civil (1970-01-01 epoch), Howard Hinnant's algorithm. */
+    int y = utc_tm->tm_year + 1900 - (utc_tm->tm_mon <= 1);
+    unsigned m = (unsigned)(utc_tm->tm_mon + 1);
+    unsigned d = (unsigned)utc_tm->tm_mday;
+    int era = (y >= 0 ? y : y - 399) / 400;
+    unsigned yoe = (unsigned)(y - era * 400); /* [0, 399] */
+    unsigned doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+    unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    int64_t days = (int64_t)era * 146097 + (int64_t)doe - 719468;
+    return (time_t)(days * 86400 + utc_tm->tm_hour * 3600 + utc_tm->tm_min * 60 + utc_tm->tm_sec);
+}
+
+void format_timestamp(const struct tm *tm, char *out, size_t out_size) {
+    snprintf(out, out_size, "%04d-%02d-%02d %02d:%02d:%02d",
+             tm->tm_year + 1900, tm->tm_mon + 1, tm->tm_mday,
+             tm->tm_hour, tm->tm_min, tm->tm_sec);
+}
+
 esp_err_t ds3231_set_time(const struct tm *tm) {
     if (s_dev_handle == NULL) {
         ESP_LOGE(TAG, "RTC not initialized");

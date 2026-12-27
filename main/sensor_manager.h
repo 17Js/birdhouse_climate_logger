@@ -29,7 +29,10 @@ typedef struct {
 /* CSV row (see sd_card_manager.c for the format string). A failed
  * sensor leaves its fields at the -999.00 sentinel. */
 typedef struct {
-    char timestamp[32];
+    /* The DS3231 stores UTC; local time is derived from the
+     * config timezone (DST-aware) at capture time. */
+    char timestamp_utc[32];
+    char timestamp_local[32];
     float sht41_temperature_c;
     float sht41_humidity_rh;
     float bme280_temperature_c;

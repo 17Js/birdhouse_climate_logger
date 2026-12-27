@@ -1,4 +1,5 @@
 #include "sd_card_manager.h"
+#include "config_manager.h"
 #include "hardware_config.h"
 #include "esp_log.h"
 #include "esp_vfs_fat.h"
@@ -6,11 +7,16 @@
 #include "driver/spi_master.h"
 #include "driver/gpio.h"
 #include <stdio.h>
+#include <errno.h>
+#include <sys/stat.h>
 
 static const char *TAG = "SD_CARD";
 
 static const char *MOUNT_POINT = "/sdcard";
-static const char *LOG_FILE_NAME = "/sdcard/log.csv";
+static const char *LOG_DIR = "/sdcard/logs";
+/* Log file is SID-YYYY-MM-DD-HID.csv, minted from the UTC date of
+ * the first entry and persisted as config.active_log, then reused
+ * across reboots/deep sleep until the software/hardware ID changes. */
 
 static sdmmc_card_t *s_card;
 
@@ -57,15 +63,25 @@ esp_err_t sd_card_init(void) {
 }
 
 esp_err_t sd_card_write_entry(const log_entry_t *entry) {
-    FILE *f = fopen(LOG_FILE_NAME, "a");
+    char log_path[256];
+    if (config_resolve_active_log(entry->timestamp_utc, log_path, sizeof(log_path)) != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to resolve active log path");
+        return ESP_FAIL;
+    }
+    if (mkdir(LOG_DIR, 0777) != 0 && errno != EEXIST) {
+        ESP_LOGE(TAG, "Failed to create %s: errno %d", LOG_DIR, errno);
+        return ESP_FAIL;
+    }
+    FILE *f = fopen(log_path, "a");
     if (f == NULL) {
-        ESP_LOGE(TAG, "Failed to open %s for writing", LOG_FILE_NAME);
+        ESP_LOGE(TAG, "Failed to open %s for writing", log_path);
         return ESP_FAIL;
     }
 
-    /* timestamp,sht41_temp,sht41_humidity,bme280_temp,bme280_humidity,bme280_pressure,battery_voltage */
-    int written = fprintf(f, "%s,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f\n",
-                          entry->timestamp,
+    /* timestamp_utc,timestamp_local,sht41_temp,sht41_humidity,bme280_temp,bme280_humidity,bme280_pressure,battery_voltage */
+    int written = fprintf(f, "%s,%s,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f\n",
+                          entry->timestamp_utc,
+                          entry->timestamp_local,
                           entry->sht41_temperature_c,
                           entry->sht41_humidity_rh,
                           entry->bme280_temperature_c,

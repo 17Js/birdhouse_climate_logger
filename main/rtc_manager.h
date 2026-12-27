@@ -3,6 +3,7 @@
 
 #include "esp_err.h"
 #include "driver/i2c_master.h"
+#include <stddef.h>
 #include <time.h>
 
 /**
@@ -35,6 +36,13 @@ esp_err_t ds3231_get_time(struct tm *tm);
  * @return esp_err_t ESP_OK on success.
  */
 esp_err_t ds3231_set_time(const struct tm *tm);
+
+/* The DS3231 stores UTC. Convert a UTC struct tm to a Unix epoch
+ * (days-from-civil algorithm; no dependence on the TZ setting). */
+time_t utc_tm_to_epoch(const struct tm *utc_tm);
+
+/* Format a struct tm as "YYYY-MM-DD HH:MM:SS". */
+void format_timestamp(const struct tm *tm, char *out, size_t out_size);
 
 /* One-shot convenience: set the RTC from __DATE__/__TIME__ at compile
  * time. main() only calls this when the RTC still reads factory year
