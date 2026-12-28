@@ -283,6 +283,10 @@ static void cmd_info(void) {
            "sample_interval:  %g min\n"
            "timezone:         %s (%s)\n"
            "timestamp_mode:   %s\n"
+           "sensor_columns:   %s\n"
+           "include_deltas:   %s\n"
+           "min_battery_voltage: %g\n"
+           "error_log_max_bytes: %u\n"
            "wait_for_time_sync: %s\n"
            "awake_hold_sec:   %u\n"
            "sd_fail_hold_sec: %u\n"
@@ -299,6 +303,10 @@ static void cmd_info(void) {
            cfg != NULL ? cfg->sample_interval_min : 0.0,
            cfg != NULL ? cfg->timezone : "?", config_timezone_posix(),
            config_timestamp_mode(),
+           config_sensor_columns(),
+           config_include_deltas() ? "true" : "false",
+           cfg != NULL ? (double)cfg->min_battery_voltage : 3.5,
+           cfg != NULL ? (unsigned int)cfg->error_log_max_bytes : 65536u,
            cfg != NULL && cfg->wait_for_time_sync ? "true" : "false",
            cfg != NULL ? (unsigned int)cfg->awake_hold_sec : 0u,
            cfg != NULL ? (unsigned int)cfg->sd_fail_hold_sec : 10u,

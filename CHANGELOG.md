@@ -4,6 +4,14 @@ All notable changes to the Birdhouse Climate Logger firmware are
 documented here. Versioning is semantic: MAJOR = breaking change,
 MINOR = new features, PATCH = bug fixes only.
 
+## [1.9.1] — 2026-12-27
+
+- **Debug console `info` completeness.** `cmd_info()` now also
+  prints `sensor_columns`, `include_deltas`,
+  `min_battery_voltage`, and `error_log_max_bytes`, so all
+  config values set in 1.8.0/1.9.0 are visible from the console.
+  No behaviour change.
+
 ## [1.9.0] — 2026-12-27
 
 - **Sensor fusion and deltas (`sensor_columns`, `include_deltas`).**

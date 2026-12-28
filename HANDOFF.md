@@ -8,14 +8,16 @@ flash unless the user asks.
 
 ## Current state (2026-12-27)
 
-- **Firmware 1.9.0 is implemented, built, flashed, and verified**
-  (hash-verified by esptool; boots; SD mounts). It is **not
-  committed**: HEAD is still `Release 1.8.0` (`8c04713`).
-- Uncommitted: `CHANGELOG.md`, `CMakeLists.txt` (version 1.9.0),
-  `README.md`, `main/config_manager.c/.h`, `main/sd_card_manager.c`,
-  `main/sensor_manager.c/.h`, `tools/analyze.py`,
-  `tools/config.example.json`, plus new `tools/flash.py`,
-  `tools/flash.sh`, `tools/monitor.py`.
+- **Firmware 1.9.0 is implemented, built, flashed, verified,
+  committed (`fff21a2`), and pushed to `origin/main`.**
+- Patch release 1.9.1 — `main/debug_console.c` (`cmd_info()`
+  now also prints `sensor_columns`, `include_deltas`,
+  `min_battery_voltage`, and `error_log_max_bytes`), version
+  bump in `CMakeLists.txt`, and a `CHANGELOG.md` entry. Flashed
+  and hash-verified 2026-12-28 (needed the SD card removed first
+  to get the 10 s `sd_fail_hold_sec` window; with the card in,
+  the node lives only ~0.2 s and no subprocess flash can land).
+  Committed and pushed to `origin/main`.
 - 1.9.0 feature: `sensor_columns` (`"both"` default / `"sht41"` /
   `"bme280"` / `"fused"`) and `include_deltas` (bool). `"fused"`
   writes one `temperature_c`/`humidity_rh` pair: inverse-variance
@@ -37,17 +39,18 @@ flash unless the user asks.
   /Users/adam/.espressif/tools/ninja/1.12.1/ninja -C build`
   (bare ninja fails: `IDF_PATH` unset; `idf.py`/export.sh fail:
   IDF venv missing).
-- **Flash with `tools/flash.py` only** (IDF venv Python):
-  `~/.espressif/tools/python/v6.1.1/venv/bin/python tools/flash.py`
-  It polls `/dev` every 20 ms and flashes in-process. Why the
-  bespoke script: the card's `awake_hold_sec` is effectively 0, so
-  the USB port is up for only ~194 ms per ~60 s wake. `flash.py`
-  handles this via the `tty.usbmodem*` node (the `cu.` node reports
-  EBUSY), non-exclusive port opens (ESPLoader hardcodes
-  `exclusive=True` — monkeypatched), and
-  `detect_chip` -> `run_stub` -> `write_flash` at 115200.
-  `tools/flash.sh` (shell + `esptool.py`) is a fallback only and
-  will miss the window on this card's config.
+- **Flash with `tools/flash.sh`** (builds via ninja, then polls
+  `/dev/cu.usbmodem*` every 0.2 s and runs the esptool subprocess
+  with `--before default-reset --after hard-reset`, retrying on
+  every failure until `--timeout` expires; default 180 s). cu.
+  nodes only — not tty. Do not resurrect the deleted in-process
+  `tools/flash.py`: its grab-the-port / pre-opened-handle design
+  still lost the race against the ~0.2 s wake window (probe-
+  measured: node lives 0.20–0.24 s per ~60 s wake), and the plain
+  subprocess approach is what originally worked. For a reliable
+  flash, lengthen the window first: remove the SD card
+  (`sd_fail_hold_sec`, default 10 s) or set `awake_hold_sec: 120`
+  in config.json and reset.
 - **Easiest flash window**: remove the SD card — `sd_fail_hold_sec`
   (default 10 s) then holds the board awake. (That is also why an
   "SD mount failure" appeared in a monitor run: the user removed
