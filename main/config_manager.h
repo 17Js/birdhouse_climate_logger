@@ -107,6 +107,15 @@ typedef struct {
      * "atm"). Invalid values keep the previous setting. */
     char temperature_unit[16];
     char pressure_unit[16];
+    /* When true (default), a /sdcard/firmware.bin present at wake
+     * is flashed to the inactive OTA partition and booted on the
+     * next wake, regardless of whether its version is higher or
+     * lower than the running one. The file is deleted after a
+     * successful install. Never applied while wait_for_time_sync
+     * or debug_console is active, or while a freshly installed
+     * firmware is still pending check-in. Set false to stop SD
+     * updates (USB flashing via tools/flash.sh is unaffected). */
+    bool sd_firmware_update;
     /* Battery shutoff threshold in volts (config key
      * "min_battery_voltage"). If the measured battery voltage is
      * below this, the cycle is abandoned before the SD card is
@@ -218,6 +227,10 @@ const char *config_temperature_unit(void);
 /* Logged pressure unit: "hpa" / "kpa" / "atm" / "pa"
  * (config.pressure_unit; default "atm"). */
 const char *config_pressure_unit(void);
+
+/* Whether /sdcard/firmware.bin SD updates are enabled
+ * (config.sd_firmware_update; default true). */
+bool config_sd_firmware_update(void);
 
 /* Current value of wait_for_time_sync. */
 bool config_wait_for_time_sync(void);

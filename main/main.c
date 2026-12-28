@@ -10,6 +10,7 @@
 #include "config_manager.h"
 #include "event_log.h"
 #include "debug_console.h"
+#include "ota_manager.h"
 #include "esp_sleep.h"
 #include "driver/gpio.h"
 
@@ -181,6 +182,7 @@ void app_main(void)
     if (wake_causes & (1ULL << ESP_SLEEP_WAKEUP_TIMER)) {
         ESP_LOGI(TAG, "Woke from deep-sleep timer");
     }
+    ota_manager_init();
 
     // 1. Initialize Power Management
     if (power_mgmt_init() != ESP_OK) {
@@ -283,6 +285,13 @@ void app_main(void)
                  cfg->firmware_id, config_hardware_id(), config_firmware_version(),
                  cfg->sample_interval_min, cfg->timezone,
                  config_timezone_posix());
+        /* SD firmware update: needs the card + config only, so
+         * run it before the sensor phase. When it installs, go
+         * straight to deep sleep -- the bootloader boots the new
+         * partition (pending verify) on the next wake. */
+        if (ota_manager_maybe_update()) {
+            shutdown_and_sleep();
+        }
     }
 
     // 4. Initialize RTC first: it owns the shared I2C bus, and the
@@ -347,6 +356,7 @@ void app_main(void)
          * rather than silently dropped. */
         ESP_LOGW(TAG, "All sensors failed; logging sentinel row");
     }
+    bool cycle_written = false;
     {
         /* 6. Log to SD Card -- but only if the battery, measured
          * under load moments ago, still clears the loaded
@@ -356,10 +366,16 @@ void app_main(void)
         float min_v = config_min_battery_voltage();
         if (min_v > 0 && (log_entry.battery_voltage <= LOG_FAIL_VALUE || log_entry.battery_voltage < min_v)) {
             ESP_LOGW(TAG, "Battery %.2f V below shutoff threshold %.2f V under load; skipping SD write", log_entry.battery_voltage, min_v);
-        } else if (sd_card_write_entry(&log_entry) != ESP_OK) {
-            ESP_LOGE(TAG, "Failed to write to SD card!");
+        } else {
+            cycle_written = sd_card_write_entry(&log_entry) == ESP_OK;
+            if (!cycle_written) ESP_LOGE(TAG, "Failed to write to SD card!");
         }
     }
+    /* 6a. SD-update check-in: a freshly installed firmware
+     * confirms itself only after a successful data cycle. If
+     * this wake wrote nothing, the bootloader rolls back on
+     * the next reset. */
+    ota_manager_check_in(cycle_written);
 
     /* 6b. Optional interactive debug console (config.debug_console):
      * blocks with the SD card mounted and the load rail on until

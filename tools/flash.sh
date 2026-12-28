@@ -59,12 +59,18 @@ while [ "$SECONDS" -lt "$deadline" ]; do
             continue
         fi
         echo "  ESP32-C3 confirmed -- flashing"
+        # A/B OTA layout (partitions.csv): USB flashing lands in
+        # ota_0 and ota_data_initial.bin marks it the valid boot
+        # partition, so this works regardless of the current
+        # rollback state. The SD-card update path then alternates
+        # ota_0 <-> ota_1 from here.
         "$PY" "$ESPTOOL" --chip esp32c3 -p "$p" -b 460800 \
             --connect-attempts 1 --before default-reset --after hard-reset write-flash \
-            --flash-mode dio --flash-size 2MB --flash-freq 80m \
+            --flash-mode dio --flash-size 4MB --flash-freq 80m \
             0x0     build/bootloader/bootloader.bin \
             0x8000  build/partition_table/partition-table.bin \
-            0x10000 build/birdhouse_climate_logger.bin
+            0xf000  build/ota_data_initial.bin \
+            0x20000 build/birdhouse_climate_logger.bin
         rc=$?
         # "Hash of data verified." + "Hard resetting via RTS pin..."
         # in the output above is the confirmation, not just exit 0.

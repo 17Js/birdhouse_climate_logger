@@ -1,0 +1,13 @@
+# Name,   Type, SubType, Offset,   Size, Flags
+# A/B OTA layout for the ESP32-C3 Super Mini (4 MB flash). The
+# bootloader boots the ota_0 / ota_1 slot marked valid in
+# otadata; an SD-card update flashes the inactive slot and the
+# bootloader boots it in pending-verify state. The app checks
+# in (esp_ota_mark_app_valid_cancel_rollback) after a successful
+# data cycle; if it never does, the bootloader rolls back to the
+# previous slot. See main/ota_manager.c.
+nvs,      data, nvs,     ,        0x6000,
+otadata,  data, ota,     ,        0x2000,
+phy_init, data, phy,     ,        0x1000,
+ota_0,    app,  ota_0,   ,        1700K,
+ota_1,    app,  ota_1,   ,        1700K,

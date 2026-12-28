@@ -4,6 +4,25 @@ All notable changes to the Birdhouse Climate Logger firmware are
 documented here. Versioning is semantic: MAJOR = breaking change,
 MINOR = new features, PATCH = bug fixes only.
 
+## [2.0.0] — 2026-12-28
+
+- **SD-card firmware updates with A/B partitions and automatic
+  rollback.** The flash is now used as 4 MB (was misreported as
+  2 MB) with a custom `partitions.csv`: `ota_0` / `ota_1`
+  (1700K each) plus an `otadata` slot, and bootloader rollback
+  enabled. Drop a built `firmware.bin` at `/sdcard/firmware.bin`
+  and the next wake flashes the inactive partition, points the
+  bootloader at it, and deletes the file -- no USB, no racing
+  the wake window. The version may be higher *or lower* than
+  the running one. The new firmware checks in by writing a data
+  row; if it never does (bad image, sensor hang, no card), the
+  bootloader boots the previous partition instead. Updates are
+  skipped while `wait_for_time_sync` or the debug console is
+  active, while a previous update is still pending check-in,
+  or when `sd_firmware_update` is false (new config key,
+  default true). `tools/flash.sh` now flashes `ota_0` plus
+  `ota_data_initial.bin` (4 MB) for USB development flashing.
+
 ## [1.10.0] — 2026-12-28
 
 - **Configurable temperature and pressure units.** Two new

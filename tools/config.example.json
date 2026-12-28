@@ -7,6 +7,7 @@
   "include_deltas": false,
   "temperature_unit": "celsius",
   "pressure_unit": "atm",
+  "sd_firmware_update": true,
   "min_battery_voltage": 3.5,
   "wait_for_time_sync": false,
   "awake_hold_sec": 5,

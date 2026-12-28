@@ -50,6 +50,7 @@ static void config_set_defaults(void) {
     snprintf(s_config.sensor_columns, sizeof(s_config.sensor_columns), "both");
     snprintf(s_config.temperature_unit, sizeof(s_config.temperature_unit), "celsius");
     snprintf(s_config.pressure_unit, sizeof(s_config.pressure_unit), "atm");
+    s_config.sd_firmware_update = true;
     s_config.sample_interval_min = DEEP_SLEEP_DURATION_MIN;
     s_config.min_battery_voltage = 3.5f;
     s_config.new_log_on_poweron = true;
@@ -352,6 +353,10 @@ const char *config_pressure_unit(void) {
     return s_config.pressure_unit;
 }
 
+bool config_sd_firmware_update(void) {
+    return s_config.sd_firmware_update;
+}
+
 bool config_wait_for_time_sync(void) {
     return s_config.wait_for_time_sync;
 }
@@ -486,7 +491,7 @@ esp_err_t config_save(void) {
     fprintf(f, ",\n  \"timestamp_mode\": \"%s\"", s_config.timestamp_mode);
     fprintf(f, ",\n  \"sensor_columns\": \"%s\"", s_config.sensor_columns);
     fprintf(f, ",\n  \"include_deltas\": %s", s_config.include_deltas ? "true" : "false");
-    fprintf(f, ",\n  \"temperature_unit\": \"%s\",\n  \"pressure_unit\": \"%s\"", s_config.temperature_unit, s_config.pressure_unit);
+    fprintf(f, ",\n  \"temperature_unit\": \"%s\",\n  \"pressure_unit\": \"%s\",\n  \"sd_firmware_update\": %s", s_config.temperature_unit, s_config.pressure_unit, s_config.sd_firmware_update ? "true" : "false");
     fprintf(f, ",\n  \"min_battery_voltage\": %g", (double)s_config.min_battery_voltage);
     fprintf(f, ",\n  \"error_log_max_bytes\": %u", (unsigned int)s_config.error_log_max_bytes);
     fprintf(f, ",\n  \"new_log_on_poweron\": %s,\n  \"custom_log_name\": \"%s\",\n  \"active_log_READ_ONLY\": \"%s\",\n  \"debug_console\": %s", s_config.new_log_on_poweron ? "true" : "false", s_config.custom_log_name, s_config.active_log_read_only, s_config.debug_console ? "true" : "false");
@@ -613,6 +618,10 @@ esp_err_t config_load(void) {
         else if (strcasecmp(punit, "atm") == 0) snprintf(s_config.pressure_unit, sizeof(s_config.pressure_unit), "atm");
         else if (strcasecmp(punit, "pa") == 0) snprintf(s_config.pressure_unit, sizeof(s_config.pressure_unit), "pa");
         else ESP_LOGW(TAG, "Invalid pressure_unit '%s'; keeping '%s'", punit, s_config.pressure_unit);
+    }
+    bool sd_update = true;
+    if (json_get_bool(buf, "sd_firmware_update", &sd_update)) {
+        s_config.sd_firmware_update = sd_update;
     }
     char alog[ACTIVE_LOG_MAX_LEN + 1];
     /* Current name first, legacy "active_log" as a load-only alias. */

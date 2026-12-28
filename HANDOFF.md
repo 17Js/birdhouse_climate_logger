@@ -6,18 +6,30 @@ This file is intentionally terse: it holds only what cannot be
 re-derived from the repo or git history. Do not commit, push, or
 flash unless the user asks.
 
-## Current state (2026-12-27)
+## Current state (2026-12-28)
 
-- **Firmware 1.9.0 is implemented, built, flashed, verified,
-  committed (`fff21a2`), and pushed to `origin/main`.**
-- Patch release 1.9.1 — `main/debug_console.c` (`cmd_info()`
-  now also prints `sensor_columns`, `include_deltas`,
-  `min_battery_voltage`, and `error_log_max_bytes`), version
-  bump in `CMakeLists.txt`, and a `CHANGELOG.md` entry. Flashed
-  and hash-verified 2026-12-28 (needed the SD card removed first
-  to get the 10 s `sd_fail_hold_sec` window; with the card in,
-  the node lives only ~0.2 s and no subprocess flash can land).
-  Committed and pushed to `origin/main`.
+- **1.9.2 (audit fixes) and 1.10.0 (configurable
+  `temperature_unit` / `pressure_unit`) are committed and
+  pushed; 1.10.0 was flashed and verified on the card
+  (pressure in atm, 0.9750).**
+- **2.0.0 SD-card A/B updates implemented, build-verified,
+  committed and pushed (2026-12-28), but NOT yet flashed or
+  hardware-verified** — the user was away from the machine, so
+  no USB port was available. `partitions.csv`
+  (custom, 4 MB flash, `ota_0` 0x20000 / `ota_1` 0x1d0000,
+  1700K each, `otadata` 0xf000), bootloader rollback enabled
+  via `sdkconfig.defaults` (`sdkconfig` itself is gitignored).
+  `main/ota_manager.c`: `/sdcard/firmware.bin` -> inactive slot
+  after `config_load()`; check-in = successful data write
+  (`ESP_OTA_IMG_PENDING_VERIFY` -> `mark_app_valid_cancel_rollback`).
+  Skips while `wait_for_time_sync` / `debug_console` active or
+  pending verify; `sd_firmware_update` config key (default
+  true). `tools/flash.sh` now writes 4 MB + `ota_data_initial.bin`
+  at 0xf000 + app at 0x20000. First USB flash rewrites the
+  partition table (old factory app at 0x10000 is replaced by
+  `otadata`). Verification still owed: USB-flash 2.0.0, then
+  drop the 1.10.0 bin as `firmware.bin` and watch install +
+  check-in, then drop 2.0.0 back.
 - 1.9.0 feature: `sensor_columns` (`"both"` default / `"sht41"` /
   `"bme280"` / `"fused"`) and `include_deltas` (bool). `"fused"`
   writes one `temperature_c`/`humidity_rh` pair: inverse-variance
