@@ -271,6 +271,11 @@ void app_main(void)
             vTaskDelay(pdMS_TO_TICKS(fail_hold * 1000U));
         }
         ESP_LOGW(TAG, "No SD card: config.json (incl. wait_for_time_sync and log levels) cannot be read or cleared until the card is present");
+        /* No card: there is nothing to log to and no config to
+         * act on. Sleep now instead of wasting a full sensor
+         * cycle on a write that config_resolve_active_log() can
+         * only reject. */
+        shutdown_and_sleep();
     } else if (config_load() == ESP_OK) {
         config_ok = true;
         const app_config_t *cfg = config_get();
@@ -335,7 +340,14 @@ void app_main(void)
     sensor_data_t sensor_data = {0};
     log_entry_t log_entry = {0};
 
-    if (sensor_mgmt_read_all(&sensor_data, &log_entry) == ESP_OK) {
+    if (sensor_mgmt_read_all(&sensor_data, &log_entry) != ESP_OK) {
+        /* Both sensors failed (entry is still populated with
+         * sentinels, battery and timestamp). Warn, but still
+         * attempt the write below so the failed cycle is logged
+         * rather than silently dropped. */
+        ESP_LOGW(TAG, "All sensors failed; logging sentinel row");
+    }
+    {
         /* 6. Log to SD Card -- but only if the battery, measured
          * under load moments ago, still clears the loaded
          * threshold. A sag below it now means the regulator may
@@ -347,8 +359,6 @@ void app_main(void)
         } else if (sd_card_write_entry(&log_entry) != ESP_OK) {
             ESP_LOGE(TAG, "Failed to write to SD card!");
         }
-    } else {
-        ESP_LOGE(TAG, "Failed to read sensor data!");
     }
 
     /* 6b. Optional interactive debug console (config.debug_console):

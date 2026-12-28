@@ -10,6 +10,7 @@
 #include <string.h>
 #include <strings.h>
 #include <errno.h>
+#include <unistd.h>
 #include <time.h>
 #include <dirent.h>
 #include <sys/stat.h>
@@ -87,31 +88,155 @@ static bool timestamp_is_valid_date(const char *ts) {
 
 /* Minimal JSON accessors for the flat config schema (string and
  * numeric values only). Avoids a cJSON dependency, which is no
- * longer bundled in ESP-IDF v6 core. Returns 1 if found+parsed. */
-static const char *json_find_value(const char *buf, const char *key) {
-    char pattern[48];
-    snprintf(pattern, sizeof(pattern), "\"%s\"", key);
-    const char *p = strstr(buf, pattern);
-    if (p == NULL) return NULL;
-    p += strlen(pattern);
-    while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') p++;
-    if (*p != ':') return NULL;
-    p++;
+ * longer bundled in ESP-IDF v6 core. Returns 1 if found+parsed.
+ *
+ * json_find_value() walks the top-level object structurally --
+ * parsing each key string (honouring escapes) and skipping each
+ * non-matching value (strings, numbers, literals, and nested
+ * objects/arrays) -- instead of strstr() for "\"key\"". A
+ * strstr() lookup matches the key text inside an earlier string
+ * *value* (e.g. a custom_log_name containing
+ * "min_battery_voltage") or a comment-like fragment, shadowing
+ * the real key. The first top-level occurrence wins, as before. */
+static const char *json_skip_ws(const char *p) {
     while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') p++;
     return p;
+}
+
+/* Advance past a JSON string starting at the opening quote.
+ * Returns a pointer just past the closing quote, or NULL on
+ * an unterminated string. */
+static const char *json_skip_string(const char *p) {
+    if (*p != '"') return NULL;
+    p++;
+    while (*p) {
+        if (*p == '\\' && p[1]) { p += 2; continue; }
+        if (*p == '"') return p + 1;
+        p++;
+    }
+    return NULL;
+}
+
+/* Compare a JSON string at p (opening quote) with a plain key,
+ * decoding backslash escapes. Returns true on exact match. */
+static bool json_key_matches(const char *p, const char *key) {
+    if (*p != '"') return false;
+    p++;
+    while (*p && *p != '"') {
+        char c;
+        if (*p == '\\' && p[1]) {
+            switch (p[1]) {
+                case 'n': c = '\n'; p += 2; break;
+                case 't': c = '\t'; p += 2; break;
+                case 'r': c = '\r'; p += 2; break;
+                case 'b': c = '\b'; p += 2; break;
+                case 'f': c = '\f'; p += 2; break;
+                case '/': case '\\': case '"': c = p[1]; p += 2; break;
+                case 'u': {
+                    /* \uXXXX: only ASCII decodes to a plain char;
+                     * non-ASCII keys never occur in this schema. */
+                    unsigned v = 0;
+                    for (int i = 0; i < 4; i++) {
+                        char h = p[2 + i];
+                        unsigned d;
+                        if (h >= '0' && h <= '9') d = (unsigned)(h - '0');
+                        else if (h >= 'a' && h <= 'f') d = (unsigned)(h - 'a' + 10);
+                        else if (h >= 'A' && h <= 'F') d = (unsigned)(h - 'A' + 10);
+                        else break;
+                        v = (v << 4) | d;
+                    }
+                    c = (char)(v < 128 ? v : '?');
+                    p += 6;
+                    break;
+                }
+                default: c = p[1]; p += 2; break;
+            }
+        } else {
+            c = *p++;
+        }
+        if (*key != c) return false;
+        key++;
+    }
+    return *p == '"' && *key == '\0';
+}
+
+/* Skip one JSON value starting at p. Returns a pointer just past
+ * it, or NULL if malformed/unterminated. */
+static const char *json_skip_value(const char *p) {
+    p = json_skip_ws(p);
+    if (*p == '"') return json_skip_string(p);
+    if (*p == '{' || *p == '[') {
+        char close = (*p == '{') ? '}' : ']';
+        int depth = 0;
+        while (*p) {
+            if (*p == '"') { p = json_skip_string(p); if (p == NULL) return NULL; continue; }
+            if (*p == '{' || *p == '[') depth++;
+            else if (*p == '}' || *p == ']') {
+                if (--depth == 0 && *p == close) return p + 1;
+                if (depth < 0) return NULL;
+            }
+            p++;
+        }
+        return NULL;
+    }
+    /* Number, true, false, or null: consume to the next delimiter. */
+    while (*p && *p != ',' && *p != '}' && *p != ']' &&
+           *p != ' ' && *p != '\t' && *p != '\n' && *p != '\r') p++;
+    return *p ? p : NULL;
+}
+
+static const char *json_find_value(const char *buf, const char *key) {
+    const char *p = json_skip_ws(buf);
+    if (*p != '{') return NULL;
+    p++;
+    p = json_skip_ws(p);
+    if (*p == '}') return NULL;
+    while (*p) {
+        if (*p != '"') return NULL;
+        bool match = json_key_matches(p, key);
+        p = json_skip_string(p);
+        if (p == NULL) return NULL;
+        p = json_skip_ws(p);
+        if (*p != ':') return NULL;
+        p = json_skip_ws(p + 1);
+        if (match) return p;
+        p = json_skip_value(p);
+        if (p == NULL) return NULL;
+        p = json_skip_ws(p);
+        if (*p == '}') return NULL;
+        if (*p != ',') return NULL;
+        p = json_skip_ws(p + 1);
+    }
+    return NULL;
 }
 static int json_get_string(const char *buf, const char *key, char *out, size_t out_size) {
     const char *p = json_find_value(buf, key);
     if (p == NULL || *p != '"') return 0;
     p++;
     size_t i = 0;
+    bool terminated = false;
     while (*p && *p != '"') {
-        if (*p == '\\' && p[1]) p++;
-        if (i + 1 < out_size) out[i++] = *p;
-        p++;
+        char c;
+        if (*p == '\\' && p[1]) {
+            switch (p[1]) {
+                case 'n': c = '\n'; p += 2; break;
+                case 't': c = '\t'; p += 2; break;
+                case 'r': c = '\r'; p += 2; break;
+                case 'b': c = '\b'; p += 2; break;
+                case 'f': c = '\f'; p += 2; break;
+                case '/': case '\\': case '"': c = p[1]; p += 2; break;
+                default:  c = p[1]; p += 2; break; /* unknown escape: keep char */
+            }
+        } else {
+            c = *p++;
+        }
+        if (i + 1 < out_size) out[i++] = c;
     }
+    terminated = (*p == '"');
     out[i] = '\0';
-    return *p == '"' && i > 0;
+    /* Truncation still counts as a hit (callers validate the
+     * decoded value); an unterminated string does not. */
+    return terminated && i > 0;
 }
 static int json_get_number(const char *buf, const char *key, double *out) {
     const char *p = json_find_value(buf, key);
@@ -130,6 +255,35 @@ static int json_get_bool(const char *buf, const char *key, bool *out) {
     return 0;
 }
 
+/* Read an entire text file into a malloc'd, NUL-terminated buffer.
+ * The previous fixed 1024-byte fread() silently truncated longer
+ * config.json files, dropping every key past byte 1023. Returns
+ * NULL on fopen failure; caller frees. */
+static char *read_text_file(const char *path) {
+    FILE *f = fopen(path, "r");
+    if (f == NULL) return NULL;
+    size_t cap = 1024, n = 0;
+    char *buf = malloc(cap);
+    if (buf == NULL) { fclose(f); return NULL; }
+    for (;;) {
+        if (n + 512 + 1 > cap) {
+            cap *= 2;
+            char *grown = realloc(buf, cap);
+            if (grown == NULL) { free(buf); fclose(f); return NULL; }
+            buf = grown;
+        }
+        size_t got = fread(buf + n, 1, 512, f);
+        n += got;
+        if (got < 512) {
+            if (ferror(f)) { free(buf); fclose(f); return NULL; }
+            break; /* EOF */
+        }
+    }
+    fclose(f);
+    buf[n] = '\0';
+    return buf;
+}
+
 double config_sample_interval_min(void) {
     return s_config.sample_interval_min;
 }
@@ -146,17 +300,12 @@ float config_peek_min_battery_voltage(void) {
      * written, no side effects);
      * falls back to the 3.5 V default when the card/file/key is
      * missing or invalid. */
-    FILE *f = fopen(CONFIG_PATH, "r");
-    if (f == NULL) return 3.5f;
-    char buf[1024];
-    size_t n = fread(buf, 1, sizeof(buf) - 1, f);
-    fclose(f);
-    buf[n] = '\0';
+    char *buf = read_text_file(CONFIG_PATH);
+    if (buf == NULL) return 3.5f;
     double v = 0;
-    if (json_get_number(buf, "min_battery_voltage", &v) && v >= 0 && v <= 4.2) {
-        return (float)v;
-    }
-    return 3.5f;
+    bool ok = json_get_number(buf, "min_battery_voltage", &v) && v >= 0 && v <= 4.2;
+    free(buf);
+    return ok ? (float)v : 3.5f;
 }
 
 uint32_t config_awake_hold_sec(void) {
@@ -212,14 +361,14 @@ const app_config_t *config_get(void) {
 }
 
 void config_apply_timezone(void) {
-    const char *posix = s_timezone_posix;
+    const char *posix = NULL;
     for (size_t i = 0; i < sizeof(s_tz_table) / sizeof(s_tz_table[0]); i++) {
         if (strcmp(s_config.timezone, s_tz_table[i].name) == 0) {
             posix = s_tz_table[i].posix;
             break;
         }
     }
-    if (posix == s_timezone_posix) {
+    if (posix == NULL) {
         /* Not a known name: pass through if it looks like a POSIX
          * TZ string (contains a digit, e.g. "EST5EDT,..."), else
          * fall back to UTC rather than letting tzset() guess. */
@@ -336,29 +485,29 @@ esp_err_t config_save(void) {
      * custom_log_name. */
     fprintf(f, "\n}\n");
     fflush(f);
+    fsync(fileno(f)); /* commit the temp file before the rename */
     fclose(f);
-    /* FAT rename() refuses to overwrite an existing file (EEXIST),
-     * so remove the destination first when it is already present. */
+    /* FAT rename() refuses to overwrite an existing file (EEXIST).
+     * Move the old config aside first, then rename the new one in:
+     * a power cut between the two leaves the old file at .bak
+     * (recoverable) instead of leaving NO config.json at all, as
+     * the previous remove()-then-rename sequence did. */
+    const char *bak_path = "/sdcard/config.json.bak";
+    bool had_old = (rename(CONFIG_PATH, bak_path) == 0);
     if (rename(tmp_path, CONFIG_PATH) != 0) {
-        if (errno != EEXIST) {
-            ESP_LOGE(TAG, "Failed to rename %s -> %s (errno %d)", tmp_path, CONFIG_PATH, errno);
-            return ESP_FAIL;
-        }
-        remove(CONFIG_PATH);
-        if (rename(tmp_path, CONFIG_PATH) != 0) {
-            ESP_LOGE(TAG, "Failed to rename %s -> %s after remove (errno %d)",
-                     tmp_path, CONFIG_PATH, errno);
-            return ESP_FAIL;
-        }
+        ESP_LOGE(TAG, "Failed to rename %s -> %s (errno %d)", tmp_path, CONFIG_PATH, errno);
+        if (had_old) rename(bak_path, CONFIG_PATH); /* restore old config */
+        return ESP_FAIL;
     }
+    if (had_old) remove(bak_path);
     return ESP_OK;
 }
 
 esp_err_t config_load(void) {
     config_set_defaults();
 
-    FILE *f = fopen(CONFIG_PATH, "r");
-    if (f == NULL) {
+    char *buf = read_text_file(CONFIG_PATH);
+    if (buf == NULL) {
         ESP_LOGW(TAG, "%s not found; writing defaults", CONFIG_PATH);
         esp_err_t ret = config_save();
         if (ret != ESP_OK) {
@@ -370,11 +519,6 @@ esp_err_t config_load(void) {
         ESP_LOGI(TAG, "Config validation: defaults written (no config.json found)");
         return ret;
     }
-
-    char buf[1024];
-    size_t n = fread(buf, 1, sizeof(buf) - 1, f);
-    fclose(f);
-    buf[n] = '\0';
 
     /* No full JSON validation: the accessors simply miss keys they
      * cannot find/parse, leaving firmware defaults in place. */
@@ -412,7 +556,17 @@ esp_err_t config_load(void) {
     }
     char tz[TIMEZONE_MAX_LEN + 1];
     if (json_get_string(buf, "timezone", tz, sizeof(tz))) {
-        snprintf(s_config.timezone, sizeof(s_config.timezone), "%s", tz);
+        /* Reject characters that would corrupt the file when
+         * config_save() writes the value back inside quotes. */
+        bool tz_bad = false;
+        for (const char *q = tz; *q; q++) {
+            if ((unsigned char)*q < 0x21 || *q == '"' || *q == '\\') { tz_bad = true; break; }
+        }
+        if (tz_bad) {
+            ESP_LOGW(TAG, "Invalid timezone '%s' (quote/backslash/control); keeping '%s'", tz, s_config.timezone);
+        } else {
+            snprintf(s_config.timezone, sizeof(s_config.timezone), "%s", tz);
+        }
     }
     char tmode[sizeof(s_config.timestamp_mode)] = "";
     if (json_get_string(buf, "timestamp_mode", tmode, sizeof(tmode))) {
@@ -508,6 +662,7 @@ esp_err_t config_load(void) {
     }
     if (notes[0]) ESP_LOGW(TAG, "Config validation:%s", notes);
 
+    free(buf);
     s_loaded = true;
     ESP_LOGI(TAG, "Config loaded: firmware_id=%s sample_interval_min=%g timezone=%s wait_for_time_sync=%s awake_hold_sec=%u%s%s",
              s_config.firmware_id, s_config.sample_interval_min,
@@ -697,6 +852,7 @@ esp_err_t config_resolve_active_log(const char *utc_timestamp, bool is_power_on,
         ESP_LOGE(TAG, "Log filename too long for firmware_id/version/hardware_id");
         return ESP_FAIL;
     }
+    bool minted = false;
     for (int suffix = 0; suffix <= 99; suffix++) {
         int n = (suffix == 0) ? snprintf(candidate, sizeof(candidate), "%s.csv", base)
                               : snprintf(candidate, sizeof(candidate), "%s_%d.csv", base, suffix);
@@ -706,7 +862,13 @@ esp_err_t config_resolve_active_log(const char *utc_timestamp, bool is_power_on,
         }
         snprintf(full, sizeof(full), "/sdcard/data/%s", candidate);
         struct stat st;
-        if (stat(full, &st) != 0) break; /* Does not exist yet: mint it */
+        if (stat(full, &st) != 0) { minted = true; break; /* Does not exist yet: mint it */ }
+    }
+    if (!minted) {
+        /* All 100 names for this second already exist: appending to
+         * the last one would silently merge two wakes into one file. */
+        ESP_LOGE(TAG, "No free log filename for %s (100 candidates exist)", base);
+        return ESP_FAIL;
     }
     if (strlen(candidate) > ACTIVE_LOG_MAX_LEN) {
         ESP_LOGE(TAG, "Log filename '%s' exceeds %d chars", candidate, ACTIVE_LOG_MAX_LEN);

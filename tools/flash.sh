@@ -42,9 +42,25 @@ while [ "$SECONDS" -lt "$deadline" ]; do
     p=$(ls -d /dev/cu.usbmodem* /dev/cu.usbserial* 2>/dev/null | head -1)
     if [ -n "$p" ]; then
         attempt=$((attempt + 1))
-        echo "PORT UP: $p (attempt $attempt) -- flashing"
+        echo "PORT UP: $p (attempt $attempt) -- verifying ESP32-C3"
+        # Gate on chip-id first: the glob above can pick up any
+        # /dev/cu.usb* device, not just this board, and esptool's
+        # default 7 connect attempts can block for many seconds on
+        # a port that vanished with the deep sleep. --connect-
+        # attempts 1 makes both the probe and the flash fail fast
+        # so the loop polls again instead of sitting on a dead port.
+        # (esptool also refuses to write a non-matching chip, but
+        # the probe avoids wasting a reset + stub load on it.)
+        if ! "$PY" "$ESPTOOL" --chip esp32c3 -p "$p" \
+                --connect-attempts 1 --before default-reset --after hard-reset \
+                chip-id >/dev/null 2>&1; then
+            echo "  not a reachable ESP32-C3 on $p; polling for the next wake..."
+            sleep 0.2
+            continue
+        fi
+        echo "  ESP32-C3 confirmed -- flashing"
         "$PY" "$ESPTOOL" --chip esp32c3 -p "$p" -b 460800 \
-            --before default-reset --after hard-reset write-flash \
+            --connect-attempts 1 --before default-reset --after hard-reset write-flash \
             --flash-mode dio --flash-size 2MB --flash-freq 80m \
             0x0     build/bootloader/bootloader.bin \
             0x8000  build/partition_table/partition-table.bin \

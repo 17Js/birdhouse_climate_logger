@@ -156,8 +156,11 @@ esp_err_t event_log_init(void) {
      * event. */
     s_prev_vprintf = esp_log_set_vprintf(event_log_vprintf);
     s_active = true;
-    /* Flush anything buffered before the SD card was ready. */
-    for (int i = 0; i < s_pending_count; i++) write_line(s_pending[i]);
+    /* Flush anything buffered before the SD card was ready, in
+     * original order: on ring overflow s_pending_next points at the
+     * oldest surviving entry, so iterate from there, wrapping. */
+    for (int k = 0; k < s_pending_count; k++)
+        write_line(s_pending[(s_pending_next + k) % PENDING_MAX]);
     s_pending_count = 0;
     ESP_LOGI(TAG, "Error log ready: %s (file level %d, max %u bytes, created on first error)",
              s_path, (int)s_file_level, (unsigned int)config_error_log_max_bytes());

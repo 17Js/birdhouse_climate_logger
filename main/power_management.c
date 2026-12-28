@@ -129,7 +129,11 @@ void status_led_set(bool on) {
 
 esp_err_t power_rail_on(void) {
     ESP_LOGI(TAG, "Powering on Load Rail...");
-    gpio_set_level(GPIO_LOAD_RAIL_PIN, 1);
+    esp_err_t ret = gpio_set_level(GPIO_LOAD_RAIL_PIN, 1);
+    if (ret != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to drive GPIO %d high: %s", GPIO_LOAD_RAIL_PIN, esp_err_to_name(ret));
+        return ret;
+    }
     vTaskDelay(pdMS_TO_TICKS(LOAD_RAIL_STABILIZATION_MS));
     return ESP_OK;
 }
@@ -207,14 +211,17 @@ float read_battery_voltage(void) {
         ret = adc_cali_raw_to_voltage(s_cali_handle, raw, &millivolts);
         if (ret != ESP_OK) {
             ESP_LOGW(TAG, "Calibration conversion failed (%s); using raw value", esp_err_to_name(ret));
-            voltage_adc = (raw * 3.3f) / 4095.0f;
+            /* ADC_ATTEN_DB_12 full scale on ESP32-C3 is ~3.1 V, not
+             * 3.3 V; using 3.3 over-reads by ~6.5% and would let a
+             * sagging battery pass the min_battery_voltage guard. */
+            voltage_adc = (raw * 3.1f) / 4095.0f;
         } else {
             voltage_adc = millivolts / 1000.0f;
         }
     } else
 #endif
     {
-        voltage_adc = (raw * 3.3f) / 4095.0f;
+        voltage_adc = (raw * 3.1f) / 4095.0f;
     }
 
     float battery_voltage = voltage_adc * BATTERY_DIVIDER_RATIO;

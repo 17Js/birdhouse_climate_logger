@@ -138,8 +138,21 @@ esp_err_t ds3231_get_time(struct tm *tm) {
     tm->tm_min  = bcd_to_decimal(data[1]);
     tm->tm_hour = bcd_to_decimal(data[2] & 0x3F);
     tm->tm_mday = bcd_to_decimal(data[4]);
-    tm->tm_mon  = bcd_to_decimal(data[5]) - 1; /* tm_mon is 0-11 */
+    /* Bit 7 of the month register is the century flag, not part of
+     * the BCD month: masking it is required or a century-flagged
+     * module decodes to tm_mon = 80 and every timestamp is garbage. */
+    tm->tm_mon  = bcd_to_decimal(data[5] & 0x7F) - 1; /* tm_mon is 0-11 */
     tm->tm_year = bcd_to_decimal(data[6]) + 100; /* years since 1900 */
+    /* Reject implausible register values instead of letting them
+     * flow into epoch conversion / localtime_r. */
+    if (tm->tm_sec > 59 || tm->tm_min > 59 || tm->tm_hour > 23 ||
+        tm->tm_mday < 1 || tm->tm_mday > 31 || tm->tm_mon < 0 || tm->tm_mon > 11 ||
+        tm->tm_year < 100 || tm->tm_year > 199) {
+        ESP_LOGE(TAG, "DS3231 returned implausible time %04d-%02d-%02d %02d:%02d:%02d",
+                 tm->tm_year + 1900, tm->tm_mon + 1, tm->tm_mday,
+                 tm->tm_hour, tm->tm_min, tm->tm_sec);
+        return ESP_FAIL;
+    }
     tm->tm_wday = 0;
     tm->tm_yday = 0;
     tm->tm_isdst = 0;

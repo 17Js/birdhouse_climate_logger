@@ -173,32 +173,39 @@ esp_err_t sd_card_write_entry(const log_entry_t *entry) {
      * combination without duplicated format strings. */
     char header[512] = "";
     char row[512] = "";
-    bool first = true;
-    #define APPEND_COL(buf, ...) do { if (!first) strncat(buf, ",", sizeof(buf) - strlen(buf) - 1); \
-        snprintf(buf + strlen(buf), sizeof(buf) - strlen(buf), __VA_ARGS__); first = false; } while (0)
-    if (want_utc)   { APPEND_COL(header, "timestamp_utc");   APPEND_COL(row, "%s", entry->timestamp_utc); }
-    if (want_local) { APPEND_COL(header, "timestamp_local"); APPEND_COL(row, "%s", entry->timestamp_local); }
+    /* Separate first-column flags for header and row: a shared flag
+     * prepended "," to every data row (header append cleared it first),
+     * shifting every column by one for CSV consumers. */
+    bool first_header = true;
+    bool first_row = true;
+    #define APPEND_H(...) do { if (!first_header) strncat(header, ",", sizeof(header) - strlen(header) - 1); \
+        snprintf(header + strlen(header), sizeof(header) - strlen(header), __VA_ARGS__); first_header = false; } while (0)
+    #define APPEND_R(...) do { if (!first_row) strncat(row, ",", sizeof(row) - strlen(row) - 1); \
+        snprintf(row + strlen(row), sizeof(row) - strlen(row), __VA_ARGS__); first_row = false; } while (0)
+    if (want_utc)   { APPEND_H( "timestamp_utc");   APPEND_R( "%s", entry->timestamp_utc); }
+    if (want_local) { APPEND_H( "timestamp_local"); APPEND_R( "%s", entry->timestamp_local); }
     if (want_sht41) {
-        APPEND_COL(header, "sht41_temperature_c"); APPEND_COL(row, "%.2f", entry->sht41_temperature_c);
-        APPEND_COL(header, "sht41_humidity_rh");    APPEND_COL(row, "%.2f", entry->sht41_humidity_rh);
+        APPEND_H( "sht41_temperature_c"); APPEND_R( "%.2f", entry->sht41_temperature_c);
+        APPEND_H( "sht41_humidity_rh");    APPEND_R( "%.2f", entry->sht41_humidity_rh);
     }
     if (want_bme) {
-        APPEND_COL(header, "bme280_temperature_c"); APPEND_COL(row, "%.2f", entry->bme280_temperature_c);
-        APPEND_COL(header, "bme280_humidity_rh");    APPEND_COL(row, "%.2f", entry->bme280_humidity_rh);
-        APPEND_COL(header, "bme280_pressure_hpa");  APPEND_COL(row, "%.2f", entry->bme280_pressure_hpa);
+        APPEND_H( "bme280_temperature_c"); APPEND_R( "%.2f", entry->bme280_temperature_c);
+        APPEND_H( "bme280_humidity_rh");    APPEND_R( "%.2f", entry->bme280_humidity_rh);
+        APPEND_H( "bme280_pressure_hpa");  APPEND_R( "%.2f", entry->bme280_pressure_hpa);
     }
     if (want_fused) {
-        APPEND_COL(header, "temperature_c");        APPEND_COL(row, "%.2f", entry->temperature_c);
-        APPEND_COL(header, "humidity_rh");          APPEND_COL(row, "%.2f", entry->humidity_rh);
-        APPEND_COL(header, "bme280_pressure_hpa"); APPEND_COL(row, "%.2f", entry->bme280_pressure_hpa);
+        APPEND_H( "temperature_c");        APPEND_R( "%.2f", entry->temperature_c);
+        APPEND_H( "humidity_rh");          APPEND_R( "%.2f", entry->humidity_rh);
+        APPEND_H( "bme280_pressure_hpa"); APPEND_R( "%.2f", entry->bme280_pressure_hpa);
     }
     if (want_deltas) {
-        APPEND_COL(header, "temperature_delta_c"); APPEND_COL(row, "%.2f", entry->temperature_delta_c);
-        APPEND_COL(header, "humidity_delta_rh");   APPEND_COL(row, "%.2f", entry->humidity_delta_rh);
+        APPEND_H( "temperature_delta_c"); APPEND_R( "%.2f", entry->temperature_delta_c);
+        APPEND_H( "humidity_delta_rh");   APPEND_R( "%.2f", entry->humidity_delta_rh);
     }
-    APPEND_COL(header, "battery_voltage");   APPEND_COL(row, "%.2f", entry->battery_voltage);
-    APPEND_COL(header, "timestamp_fallback"); APPEND_COL(row, "%d", entry->timestamp_fallback ? 1 : 0);
-    #undef APPEND_COL
+    APPEND_H( "battery_voltage");   APPEND_R( "%.2f", entry->battery_voltage);
+    APPEND_H( "timestamp_fallback"); APPEND_R( "%d", entry->timestamp_fallback ? 1 : 0);
+    #undef APPEND_H
+    #undef APPEND_R
 
     if (is_new) {
         if (want_utc && want_local) {

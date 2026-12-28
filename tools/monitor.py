@@ -95,8 +95,9 @@ def main():
             break
         port = args.port or find_port()
         if not port or (not args.port and not os.path.exists(port)):
-            if not args.port:
-                time.sleep(0.2)
+            # Sleep unconditionally: with a fixed --port the previous
+            # guard skipped this and busy-spun on a sleeping board.
+            time.sleep(0.2)
             continue
         try:
             ser = serial.Serial(port, args.baud, timeout=0.5,

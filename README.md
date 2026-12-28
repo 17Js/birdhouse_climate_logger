@@ -384,19 +384,14 @@ IDF_TOOLS_PATH=/Users/adam/.espressif/tools \
 Because the device deep-sleeps between short wake cycles, the USB
 port disappears most of the time — "no port" almost always means
 "board is asleep", not "board is unplugged". Flash with
-`tools/flash.py`, which polls `/dev` and flashes in-process the
-instant a port appears (the wake window can be a fraction of a
-second when `awake_hold_sec` is low, so a subprocess esptool
-usually misses it):
-
-```sh
-/Users/adam/.espressif/tools/python/v6.1.1/venv/bin/python tools/flash.py
-```
-
-`tools/flash.sh` is a shell fallback (build + poll + `esptool.py`)
-that will miss short wake windows. For a generous window, set
-`"awake_hold_sec": 120` in `config.json` and reset, or remove the
-SD card (`sd_fail_hold_sec`, default 10 s, then applies).
+`tools/flash.sh`: it builds via ninja, then polls
+`/dev/cu.usbmodem*` every 0.2 s and runs `esptool.py` on every
+appearance, retrying until `--timeout` (default 180 s) expires.
+(The earlier in-process `tools/flash.py` was deleted in 1.9.1: its
+grab-the-port design still lost the race against the ~0.2 s wake
+window.) For a generous window, set `"awake_hold_sec": 120` in
+`config.json` and reset, or remove the SD card (`sd_fail_hold_sec`,
+default 10 s, then applies).
 
 To watch the console across sleep/wake cycles, use
 `tools/monitor.py` (same venv Python): it polls for the port,
@@ -406,7 +401,7 @@ on the first disconnect.
 ## Versioning
 
 Semantic versioning, single source of truth: `VERSION` in the top-level
-`CMakeLists.txt` (currently `1.9.0`), surfaced at runtime via
+`CMakeLists.txt` (currently `1.9.2`), surfaced at runtime via
 `esp_app_desc()`.
 
 - **MAJOR** — breaking change (e.g. log/config format)
@@ -430,8 +425,7 @@ Semantic versioning, single source of truth: `VERSION` in the top-level
     ├── set_time.py         # host script to set the RTC over USB
     ├── debug.py            # host script: interactive SD debug console over USB
     ├── analyze.py          # terminal dashboard for CSV logs (also embedded on-card)
-    ├── flash.py            # poll for the port and flash, even while asleep
-    ├── flash.sh            # shell fallback for flashing (poll + esptool.py)
+    ├── flash.sh            # build + poll for the port and flash (poll + esptool.py)
     └── monitor.py          # sleep-aware serial monitor (reopens on each wake)
 ```
 

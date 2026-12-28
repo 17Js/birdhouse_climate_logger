@@ -210,8 +210,10 @@ static esp_err_t bme280_init(void) {
     if (ret != ESP_OK) return ret;
     s_dig_h2 = le16s(h + 0); /* h[1] (E2) << 8 | h[0] (E1) */
     s_dig_h3 = h[2];
-    s_dig_h4 = ((int16_t)(int8_t)h[3] << 4) | (h[4] & 0x0F);
-    s_dig_h5 = ((int16_t)(int8_t)h[5] << 4) | (h[4] >> 4);
+    /* *16, not <<4, on a signed byte (left-shifting a negative
+     * value is UB in C; multiplication is exact and sign-preserving). */
+    s_dig_h4 = ((int16_t)(int8_t)h[3] * 16) | (h[4] & 0x0F);
+    s_dig_h5 = ((int16_t)(int8_t)h[5] * 16) | (h[4] >> 4);
     s_dig_h6 = (int8_t)h[6];
     ESP_LOGI(TAG, "BME280: dig_H1=%u dig_H2=%d dig_H3=%u dig_H4=%d dig_H5=%d dig_H6=%d",
              s_dig_h1, s_dig_h2, s_dig_h3, s_dig_h4, s_dig_h5, s_dig_h6);
@@ -292,6 +294,8 @@ static esp_err_t read_bme280(bme280_data_t *data) {
 
     int32_t t_fine = bme280_compensate_temperature(adc_t);
     int32_t temp_c_x100 = (t_fine * 5 + 128) >> 8;
+    data->temperature_c = temp_c_x100 / 100.0f; /* keep even if pressure fails below */
+    data->pressure_hpa = SENSOR_FAIL_VALUE;    /* overwritten on pressure success */
 
     /* Pressure compensation, Bosch datasheet int32 version. Returns Pa. */
     int32_t var1 = (t_fine >> 1) - 64000;
@@ -302,44 +306,51 @@ static esp_err_t read_bme280(bme280_data_t *data) {
             + (((int32_t)s_dig_p2 * var1) >> 1)) >> 18;
     var1 = (((32768 + var1) * (int32_t)s_dig_p1) >> 15);
     if (var1 == 0) {
-        ESP_LOGE(TAG, "BME280: pressure compensation divisor is zero");
-        return ESP_FAIL;
-    }
-    uint32_t p = (uint32_t)((int32_t)1048576 - adc_p - (var2 >> 12)) * 3125;
-    if (p < 0x80000000u) {
-        p = (p << 1) / (uint32_t)var1;
+        ESP_LOGE(TAG, "BME280: pressure compensation divisor is zero; marking pressure %f",
+                 (double)SENSOR_FAIL_VALUE);
     } else {
-        p = (p / (uint32_t)var1) * 2;
+        uint32_t p = (uint32_t)((int32_t)1048576 - adc_p - (var2 >> 12)) * 3125;
+        if (p < 0x80000000u) {
+            p = (p << 1) / (uint32_t)var1;
+        } else {
+            p = (p / (uint32_t)var1) * 2;
+        }
+        var1 = (((int32_t)s_dig_p9 * (int32_t)(((p >> 3) * (p >> 3)) >> 13)) >> 12);
+        var2 = (((int32_t)(p >> 2) * (int32_t)s_dig_p8) >> 13);
+        p = (uint32_t)((int32_t)p + ((var1 + var2 + (int32_t)s_dig_p7) >> 4));
+        if (p < 30000 || p > 110000) {
+            ESP_LOGE(TAG, "BME280: implausible pressure %lu Pa (adc_P=%ld, t_fine=%ld, dig_P1=%u); marking pressure %f",
+                     (unsigned long)p, (long)adc_p, (long)t_fine, (unsigned)s_dig_p1,
+                     (double)SENSOR_FAIL_VALUE);
+        } else {
+            data->pressure_hpa = p / 100.0f; /* Pa -> hPa */
+        }
     }
-    var1 = (((int32_t)s_dig_p9 * (int32_t)(((p >> 3) * (p >> 3)) >> 13)) >> 12);
-    var2 = (((int32_t)(p >> 2) * (int32_t)s_dig_p8) >> 13);
-    p = (uint32_t)((int32_t)p + ((var1 + var2 + (int32_t)s_dig_p7) >> 4));
-    if (p < 30000 || p > 110000) {
-        ESP_LOGE(TAG, "BME280: implausible pressure %lu Pa (adc_P=%ld, t_fine=%ld, dig_P1=%u)",
-                 (unsigned long)p, (long)adc_p, (long)t_fine, (unsigned)s_dig_p1);
-        return ESP_FAIL;
-    }
-    data->pressure_hpa = p / 100.0f; /* Pa -> hPa */
-    data->temperature_c = temp_c_x100 / 100.0f;
 
     if (adc_h == 0x8000) goto humidity_done; /* sentinel already set above */
-    /* Humidity compensation, Bosch SensorAPI int32 version. Returns
-     * %RH * 1024. */
-    int32_t var_h1 = t_fine - 76800;
-    int32_t var_h2 = (int32_t)(adc_h * 16384);
-    int32_t var_h3 = (int32_t)s_dig_h4 * 1048576;
-    int32_t var_h4 = (int32_t)s_dig_h5 * var_h1;
-    int32_t var_h5 = (((var_h2 - var_h3) - var_h4) + 16384) / 32768;
-    var_h2 = (var_h1 * (int32_t)s_dig_h6) / 1024;
-    var_h3 = (var_h1 * (int32_t)s_dig_h3) / 2048;
+    /* Humidity compensation: Bosch SensorAPI int32 sequence,
+     * verified against boschsensortec/BME280_SensorAPI
+     * compensate_humidity(). Computed in int64_t: the int32
+     * version overflows (UB) for legal 12-bit dig_H4/dig_H5
+     * extremes (e.g. dig_H4 = -2048 with adc_H near full scale
+     * makes adc_H*16384 - dig_H4*1048576 exceed INT32_MAX).
+     * Integer division truncates toward zero in both widths, so
+     * results are identical for every in-range input. */
+    int64_t var_h1 = (int64_t)t_fine - 76800;
+    int64_t var_h2 = (int64_t)adc_h * 16384;
+    int64_t var_h3 = (int64_t)s_dig_h4 * 1048576;
+    int64_t var_h4 = (int64_t)s_dig_h5 * var_h1;
+    int64_t var_h5 = (((var_h2 - var_h3) - var_h4) + 16384) / 32768;
+    var_h2 = (var_h1 * (int64_t)s_dig_h6) / 1024;
+    var_h3 = (var_h1 * (int64_t)s_dig_h3) / 2048;
     var_h4 = ((var_h2 * (var_h3 + 32768)) / 1024) + 2097152;
-    var_h2 = ((var_h4 * (int32_t)s_dig_h2) + 8192) / 16384;
+    var_h2 = ((var_h4 * (int64_t)s_dig_h2) + 8192) / 16384;
     var_h3 = var_h5 * var_h2;
     var_h4 = ((var_h3 / 32768) * (var_h3 / 32768)) / 128;
-    var_h5 = var_h3 - ((var_h4 * (int32_t)s_dig_h1) / 16);
+    var_h5 = var_h3 - ((var_h4 * (int64_t)s_dig_h1) / 16);
     if (var_h5 < 0) var_h5 = 0;
     if (var_h5 > 419430400) var_h5 = 419430400;
-    data->humidity_rh = (var_h5 / 4096) / 1024.0f;
+    data->humidity_rh = (float)(var_h5 / 4096) / 1024.0f;
     if (data->humidity_rh > 100.0f) data->humidity_rh = 100.0f;
 
 humidity_done:
@@ -413,10 +424,12 @@ esp_err_t sensor_mgmt_read_all(sensor_data_t *data, log_entry_t *entry) {
     data->bme280.humidity_rh = SENSOR_FAIL_VALUE;
     data->bme280.pressure_hpa = SENSOR_FAIL_VALUE;
 
-    if (read_sht41(&data->sht41) != ESP_OK) {
+    bool sht_ok = read_sht41(&data->sht41) == ESP_OK;
+    if (!sht_ok) {
         ESP_LOGE(TAG, "SHT41 read failed; marking its T/RH as %f", (double)SENSOR_FAIL_VALUE);
     }
-    if (read_bme280(&data->bme280) != ESP_OK) {
+    bool bme_ok = read_bme280(&data->bme280) == ESP_OK;
+    if (!bme_ok) {
         ESP_LOGE(TAG, "BME280 read failed; marking its T/RH/P as %f", (double)SENSOR_FAIL_VALUE);
     }
 
@@ -466,5 +479,8 @@ esp_err_t sensor_mgmt_read_all(sensor_data_t *data, log_entry_t *entry) {
         snprintf(entry->timestamp_utc, sizeof(entry->timestamp_utc), "1970-01-01 00:00:00");
         snprintf(entry->timestamp_local, sizeof(entry->timestamp_local), "1970-01-01 00:00:00");
     }
-    return ESP_OK;
+    /* Entry is fully populated (sentinels where a sensor failed),
+     * so main.c still writes the row; only signal total sensor
+     * failure so the caller can warn. */
+    return (sht_ok || bme_ok) ? ESP_OK : ESP_FAIL;
 }

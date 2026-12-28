@@ -36,15 +36,24 @@ except ImportError:
     )
 
 
-def find_port(explicit):
+def find_port(explicit, timeout=120.0):
     if explicit:
         return explicit
-    ports = sorted(glob.glob("/dev/cu.usbmodem*") + glob.glob("/dev/cu.usbserial*"))
-    if not ports:
-        sys.exit("No /dev/cu.usbmodem* device found. Is the board plugged in?")
-    if len(ports) > 1:
-        sys.exit(f"Multiple serial devices found {ports}; pass --port explicitly.")
-    return ports[0]
+    # The board deep-sleeps between wakes and the USB port vanishes
+    # with it, so poll instead of giving up on the first scan -- a
+    # single-shot lookup failed whenever the board happened to be
+    # asleep, even though a reset would have woken it.
+    deadline = time.time() + timeout
+    while True:
+        ports = sorted(glob.glob("/dev/cu.usbmodem*") + glob.glob("/dev/cu.usbserial*"))
+        if len(ports) == 1:
+            return ports[0]
+        if len(ports) > 1:
+            sys.exit(f"Multiple serial devices found {ports}; pass --port explicitly.")
+        if time.time() >= deadline:
+            sys.exit("No /dev/cu.usbmodem* device found. Is the board plugged in? "
+                     f"(Waited {timeout:g} s for a wake.)")
+        time.sleep(0.2)
 
 
 def main():
@@ -65,7 +74,7 @@ def main():
     else:
         when = datetime.datetime.now().astimezone().strftime("%Y-%m-%d %H:%M:%S")
 
-    port = find_port(args.port)
+    port = find_port(args.port, timeout=args.timeout)
     print(f"Setting RTC to local time {when} via {port} ...")
     ser = serial.Serial(port, 115200, timeout=0.2)
     # Reset the board (RTS pulse), then let it boot to the time prompt.

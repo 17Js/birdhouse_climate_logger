@@ -4,6 +4,39 @@ All notable changes to the Birdhouse Climate Logger firmware are
 documented here. Versioning is semantic: MAJOR = breaking change,
 MINOR = new features, PATCH = bug fixes only.
 
+## [1.9.2] — 2026-12-28
+
+Audit fixes. No behaviour change to the log format beyond
+correcting the defects below.
+
+- **Fix: CSV rows shifted by one column.** A shared `first` flag
+  prepended `,` to every data row; header and rows now use
+  separate flags.
+- **Fix: DS3231 century bit and range checks.** The year
+  register is masked with `& 0x7F` and out-of-range register
+  values are rejected.
+- **Fix: SD mount failure no longer wastes a sensor cycle.**
+  The node now sleeps immediately after `sd_fail_hold_sec`.
+- **Fix: config load/save robustness.** Config reads are no
+  longer truncated at 1023 bytes; `timezone` values containing
+  quotes, backslashes, or control characters are rejected on
+  load; `config_save()` fsyncs and swaps via `config.json.bak`
+  instead of remove-then-rename.
+- **Fix: BME280 pressure failure kept the temperature reading**
+  (only pressure becomes `-999.00`); `sensor_mgmt_read_all()`
+  fails only when both sensors fail.
+- **Fix: uncalibrated ADC fallback** uses the correct 3.1 V full
+  scale, not 3.3 V.
+- **Hardening: BME280 humidity compensation** verified against
+  the Bosch SensorAPI and moved to int64 arithmetic to remove
+  int32 overflow UB at legal 12-bit calibration extremes.
+- **Fix: JSON config parsing** now uses a structural top-level
+  scanner (skips nested values, decodes escapes including
+  `\uXXXX`) instead of first-match substring search.
+- **Fix: `tools/flash.sh`** gates on a fast `chip-id` pre-check
+  (`--connect-attempts 1`) and fails fast on vanished ports;
+  `tools/set_time.py` reuses `--timeout` for the port-wait phase.
+
 ## [1.9.1] — 2026-12-27
 
 - **Debug console `info` completeness.** `cmd_info()` now also
@@ -91,7 +124,7 @@ MINOR = new features, PATCH = bug fixes only.
   timestamped `logs/errors_v<version>_<HID>.log` per firmware
   version and board, rotated at `error_log_max_bytes`.
 
-## [1.5.0] — Unreleased
+## [1.5.0]
 
 - **SD layout split: `data/` and `logs/`.** Data CSVs and the
   on-card `analyze.py` now live in `/sdcard/data/`; error/warning
@@ -106,7 +139,7 @@ MINOR = new features, PATCH = bug fixes only.
   Per-attempt retry detail is now debug-only; only a final failure
   is logged as an error.
 
-## [1.4.1] — Unreleased
+## [1.4.1]
 
 - **Fix: stack-protection panic in the error-log hook.**
   `event_log_vprintf()` allocated 1024+1200 bytes of stack buffers
@@ -119,7 +152,7 @@ MINOR = new features, PATCH = bug fixes only.
   verbatim to `/sdcard/logs/analyze.py` and made Python reject the
   file. Trailing NULs are now stripped before comparing/writing.
 
-## [1.4.0] — Unreleased
+## [1.4.0]
 
 - **On-card error log**: a single `logs/errors.log`, created lazily
   on the first qualifying event (no empty files per power-on),
