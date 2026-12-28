@@ -295,7 +295,7 @@ static esp_err_t read_bme280(bme280_data_t *data) {
     int32_t t_fine = bme280_compensate_temperature(adc_t);
     int32_t temp_c_x100 = (t_fine * 5 + 128) >> 8;
     data->temperature_c = temp_c_x100 / 100.0f; /* keep even if pressure fails below */
-    data->pressure_hpa = SENSOR_FAIL_VALUE;    /* overwritten on pressure success */
+    data->pressure_pa = SENSOR_FAIL_VALUE;    /* overwritten on pressure success */
 
     /* Pressure compensation, Bosch datasheet int32 version. Returns Pa. */
     int32_t var1 = (t_fine >> 1) - 64000;
@@ -323,7 +323,7 @@ static esp_err_t read_bme280(bme280_data_t *data) {
                      (unsigned long)p, (long)adc_p, (long)t_fine, (unsigned)s_dig_p1,
                      (double)SENSOR_FAIL_VALUE);
         } else {
-            data->pressure_hpa = p / 100.0f; /* Pa -> hPa */
+            data->pressure_pa = (float)p; /* canonical Pa; unit conversion at CSV write */
         }
     }
 
@@ -354,8 +354,8 @@ static esp_err_t read_bme280(bme280_data_t *data) {
     if (data->humidity_rh > 100.0f) data->humidity_rh = 100.0f;
 
 humidity_done:
-    ESP_LOGI(TAG, "BME280: %.2f C, %.2f %%RH, %.2f hPa",
-             data->temperature_c, data->humidity_rh, data->pressure_hpa);
+    ESP_LOGI(TAG, "BME280: %.2f C, %.2f %%RH, %.0f Pa",
+             data->temperature_c, data->humidity_rh, data->pressure_pa);
     return ESP_OK;
 }
 
@@ -422,7 +422,7 @@ esp_err_t sensor_mgmt_read_all(sensor_data_t *data, log_entry_t *entry) {
     data->sht41.humidity_rh = SENSOR_FAIL_VALUE;
     data->bme280.temperature_c = SENSOR_FAIL_VALUE;
     data->bme280.humidity_rh = SENSOR_FAIL_VALUE;
-    data->bme280.pressure_hpa = SENSOR_FAIL_VALUE;
+    data->bme280.pressure_pa = SENSOR_FAIL_VALUE;
 
     bool sht_ok = read_sht41(&data->sht41) == ESP_OK;
     if (!sht_ok) {
@@ -437,7 +437,7 @@ esp_err_t sensor_mgmt_read_all(sensor_data_t *data, log_entry_t *entry) {
     entry->sht41_humidity_rh = data->sht41.humidity_rh;
     entry->bme280_temperature_c = data->bme280.temperature_c;
     entry->bme280_humidity_rh = data->bme280.humidity_rh;
-    entry->bme280_pressure_hpa = data->bme280.pressure_hpa;
+    entry->bme280_pressure_pa = data->bme280.pressure_pa;
     /* Fused and delta columns are always computed; the CSV writer
      * decides which ones to emit (sensor_columns / include_deltas).
      * Fusion assumes both sensors see the same air -- if they are

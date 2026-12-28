@@ -45,6 +45,26 @@ COLUMNS = [
     ("battery_voltage", "Battery", "V"),
 ]
 
+# Header aliases accepted for each canonical COLUMNS key, with a
+# converter normalising the value to the canonical unit (deg C /
+# hPa). The firmware writes temperature/pressure column suffixes
+# from config.temperature_unit / config.pressure_unit, so files
+# from different settings can be mixed in one run.
+ALIASES = {
+    "sht41_temperature_c": [("sht41_temperature_c", lambda v: v),
+                            ("sht41_temperature_f", lambda v: (v - 32) * 5 / 9)],
+    "bme280_temperature_c": [("bme280_temperature_c", lambda v: v),
+                             ("bme280_temperature_f", lambda v: (v - 32) * 5 / 9)],
+    "temperature_c": [("temperature_c", lambda v: v),
+                      ("temperature_f", lambda v: (v - 32) * 5 / 9)],
+    "temperature_delta_c": [("temperature_delta_c", lambda v: v),
+                            ("temperature_delta_f", lambda v: v * 5 / 9)],
+    "bme280_pressure_hpa": [("bme280_pressure_hpa", lambda v: v),
+                            ("bme280_pressure_kpa", lambda v: v * 10),
+                            ("bme280_pressure_atm", lambda v: v * 1013.25),
+                            ("bme280_pressure_pa", lambda v: v / 100)],
+}
+
 # ANSI helpers -- disabled when stdout is not a TTY or --no-color.
 class UI:
     def __init__(self, color):
@@ -106,11 +126,16 @@ def load_rows(paths):
                             raise ValueError("no timestamp_utc or timestamp_local column")
                         row["dt"] = parse_time(ts)
                         for key, _label, _unit in COLUMNS:
-                            raw = (rec.get(key) or "").strip()
-                            try:
-                                v = float(raw)
-                            except ValueError:
-                                v = None
+                            v = None
+                            for header, convert in ALIASES.get(key, [(key, lambda x: x)]):
+                                raw = (rec.get(header) or "").strip()
+                                if not raw:
+                                    continue
+                                try:
+                                    v = convert(float(raw))
+                                except ValueError:
+                                    v = None
+                                break
                             row[key] = v if (v is not None and v > FAIL) else None
                         row["timestamp_fallback"] = (rec.get("timestamp_fallback") or "0").strip() == "1"
                         rows.append(row)

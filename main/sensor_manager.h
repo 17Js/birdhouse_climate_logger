@@ -19,7 +19,7 @@ typedef struct {
 typedef struct {
     float temperature_c;
     float humidity_rh;
-    float pressure_hpa;
+    float pressure_pa;
 } bme280_data_t;
 
 typedef struct {
@@ -57,7 +57,7 @@ typedef struct {
     float sht41_humidity_rh;
     float bme280_temperature_c;
     float bme280_humidity_rh;
-    float bme280_pressure_hpa;
+    float bme280_pressure_pa;
     /* Fused (calibrated) temperature/humidity: inverse-variance
      * weighted mean of the two sensors by the sigmas above. If
      * only one sensor read OK, the fused value is that sensor's;

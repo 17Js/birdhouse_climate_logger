@@ -285,6 +285,8 @@ static void cmd_info(void) {
            "timestamp_mode:   %s\n"
            "sensor_columns:   %s\n"
            "include_deltas:   %s\n"
+           "temperature_unit: %s\n"
+           "pressure_unit:    %s\n"
            "min_battery_voltage: %g\n"
            "error_log_max_bytes: %u\n"
            "wait_for_time_sync: %s\n"
@@ -305,6 +307,8 @@ static void cmd_info(void) {
            config_timestamp_mode(),
            config_sensor_columns(),
            config_include_deltas() ? "true" : "false",
+           config_temperature_unit(),
+           config_pressure_unit(),
            cfg != NULL ? (double)cfg->min_battery_voltage : 3.5,
            cfg != NULL ? (unsigned int)cfg->error_log_max_bytes : 65536u,
            cfg != NULL && cfg->wait_for_time_sync ? "true" : "false",

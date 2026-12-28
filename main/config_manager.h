@@ -95,6 +95,18 @@ typedef struct {
      * humidity_delta_rh (SHT41 minus BME280) after the sensor
      * columns, independently of sensor_columns. Default false. */
     bool include_deltas;
+    /* Display units for the logged temperature and pressure
+     * columns. Internally everything stays canonical (deg C and
+     * Pa); conversion happens only when writing a CSV row, so
+     * fusion and deltas are always computed in deg C. The unit
+     * is also baked into the column suffix (e.g. *_temperature_f,
+     * bme280_pressure_atm) and the header comment, so files
+     * written under different settings stay self-describing.
+     * temperature_unit: "celsius" (default) or "fahrenheit".
+     * pressure_unit: "hpa" / "kpa" / "atm" / "pa" (default
+     * "atm"). Invalid values keep the previous setting. */
+    char temperature_unit[16];
+    char pressure_unit[16];
     /* Battery shutoff threshold in volts (config key
      * "min_battery_voltage"). If the measured battery voltage is
      * below this, the cycle is abandoned before the SD card is
@@ -198,6 +210,14 @@ const char *config_sensor_columns(void);
 /* Whether to append SHT41-minus-BME280 delta columns
  * (config.include_deltas; default false). */
 bool config_include_deltas(void);
+
+/* Logged temperature unit: "celsius" (default) or "fahrenheit"
+ * (config.temperature_unit). */
+const char *config_temperature_unit(void);
+
+/* Logged pressure unit: "hpa" / "kpa" / "atm" / "pa"
+ * (config.pressure_unit; default "atm"). */
+const char *config_pressure_unit(void);
 
 /* Current value of wait_for_time_sync. */
 bool config_wait_for_time_sync(void);

@@ -4,6 +4,22 @@ All notable changes to the Birdhouse Climate Logger firmware are
 documented here. Versioning is semantic: MAJOR = breaking change,
 MINOR = new features, PATCH = bug fixes only.
 
+## [1.10.0] — 2026-12-28
+
+- **Configurable temperature and pressure units.** Two new
+  `config.json` keys: `"temperature_unit"` (`"celsius"`,
+  default, or `"fahrenheit"`) and `"pressure_unit"`
+  (`"hpa"` / `"kpa"` / `"atm"` / `"pa"`, default `"atm"`).
+  Internally everything stays canonical (deg C / Pa); conversion
+  happens only at CSV-write time, so fusion and deltas are
+  computed in deg C. The unit is baked into the column suffix
+  (e.g. `sht41_temperature_f`, `bme280_pressure_kpa`) and into a
+  `units:` note in each new file's header comment. Pressure
+  decimals follow the unit (atm: 4, hPa/kPa: 2, Pa: integer).
+  Existing files are not rewritten. `tools/analyze.py` now
+  accepts every unit variant and normalises values to deg C /
+  hPa, so files written under different settings can be mixed.
+
 ## [1.9.2] — 2026-12-28
 
 Audit fixes. No behaviour change to the log format beyond

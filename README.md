@@ -164,8 +164,8 @@ then one row per wake:
 
 ```
 # Birdhouse Climate Logger | timestamps: utc+local (America/New_York / EST5EDT,M3.2.0/2,M11.1.0/2) | firmware v1.7.0 | ESP32C3-10003BDCB594
-timestamp_utc,timestamp_local,sht41_temperature_c,sht41_humidity_rh,bme280_temperature_c,bme280_humidity_rh,bme280_pressure_hpa,battery_voltage,timestamp_fallback
-2026-12-27 06:07:26,2026-12-27 01:07:26,22.74,43.15,22.61,36.43,1004.51,4.51,0
+timestamp_utc,timestamp_local,sht41_temperature_c,sht41_humidity_rh,bme280_temperature_c,bme280_humidity_rh,bme280_pressure_atm,battery_voltage,timestamp_fallback
+2026-12-27 06:07:26,2026-12-27 01:07:26,22.74,43.15,22.61,36.43,0.9915,4.51,0
 ```
 
 `timestamp_mode` in `config.json` selects the timestamp column(s):
@@ -177,7 +177,7 @@ timestamp_utc,timestamp_local,sht41_temperature_c,sht41_humidity_rh,bme280_tempe
 `"both"` (default, above), `"sht41"`, `"bme280"`, or `"fused"`
 (a single `temperature_c`/`humidity_rh` pair, inverse-variance
 weighted by datasheet typical accuracy, plus
-`bme280_pressure_hpa`). With `"include_deltas": true` the row also
+`bme280_pressure_<unit>`, suffix per `pressure_unit`). With `"include_deltas": true` the row also
 carries `temperature_delta_c` and `humidity_delta_rh`
 (SHT41 − BME280). The first line of each new log file records the
 sensor choice (`sensors: ...`), so files written under different
@@ -190,12 +190,12 @@ appending to an existing file keeps its original header.
 | `timestamp_utc` | `YYYY-MM-DD HH:MM:SS` | From the DS3231, always UTC |
 | `timestamp_local` | `YYYY-MM-DD HH:MM:SS` | Same instant, in the configured timezone (DST-aware) |
 | `sht41_temperature_c` / `sht41_humidity_rh` | °C / %RH | |
-| `bme280_temperature_c` / `bme280_humidity_rh` / `bme280_pressure_hpa` | °C / %RH / hPa | |
+| `*_temperature_c` or `*_temperature_f` / `*_humidity_rh` / `bme280_pressure_<hpa\|kpa\|atm\|pa>` | per `temperature_unit` / %RH / per `pressure_unit` | Temperature and pressure column suffixes follow the configured units; see Configuration. |
 | `battery_voltage` | V | At the divider input |
 | `timestamp_fallback` | 0 / 1 | `1` when the RTC could not be read and the timestamp(s) are the `1970-01-01 00:00:00` fallback |
 
-All numeric fields use two decimal places. Any failed measurement
-(sensor or battery) is the shared sentinel `-999.00`.
+All numeric fields use two decimal places, except pressure, whose decimals follow the unit (atm: 4, hPa/kPa: 2, Pa: integer). Any failed measurement
+(sensor or battery) is the shared sentinel `-999.00`, printed in the column's own format.
 
 ## Configuration
 
@@ -211,6 +211,8 @@ log. Invalid or missing fields fall back to defaults.
   "timestamp_mode": "both",
   "sensor_columns": "both",
   "include_deltas": false,
+  "temperature_unit": "celsius",
+  "pressure_unit": "atm",
   "min_battery_voltage": 3.5,
   "wait_for_time_sync": false,
   "awake_hold_sec": 5,
@@ -232,6 +234,8 @@ log. Invalid or missing fields fall back to defaults.
 | `timestamp_mode` | string | `"both"` | Timestamp column(s) in the data log: `"both"` (UTC + local), `"utc"`, or `"local"`. Invalid values keep `"both"`. The first line of each new log file records the choice. |
 | `sensor_columns` | string | `"both"` | Which temperature/humidity columns the data log carries: `"both"` (SHT41 and BME280 columns as-is), `"sht41"` or `"bme280"` (only that sensor), or `"fused"` (one `temperature_c` / `humidity_rh` pair — the inverse-variance weighted mean of the two sensors, using each sensor's datasheet typical accuracy as its 1-σ uncertainty: SHT41 ±0.2 °C / ±1.8 %RH, BME280 ±0.5 °C / ±3 %RH). Pressure is BME280-only: written for `"both"`/`"bme280"`/`"fused"`, omitted for `"sht41"`. Invalid values keep `"both"`. Fusion assumes both sensors see the same air; if they are stationed apart, the fused value is a weighted average of two places, not the truth at either one. If only one sensor reads OK the fused value is that sensor's; if both fail, `-999.00`. |
 | `include_deltas` | bool | `false` | Append `temperature_delta_c` and `humidity_delta_rh` (SHT41 minus BME280) after the sensor columns, independently of `sensor_columns`. Sentinel `-999.00` when either sensor failed. |
+| `temperature_unit` | string | `"celsius"` | Temperature column unit and suffix: `"celsius"` (`*_temperature_c`) or `"fahrenheit"` (`*_temperature_f`; deltas scale by 9/5, no offset). Fusion is always computed in °C. Invalid values keep the previous setting. |
+| `pressure_unit` | string | `"atm"` | Pressure column unit and suffix: `"hpa"`, `"kpa"`, `"atm"`, or `"pa"` (1 atm = 101325 Pa). Decimals follow the unit: atm 4, hPa/kPa 2, Pa integer. Invalid values keep the previous setting. |
 | `min_battery_voltage` | number | `3.5` | Battery shutoff threshold in volts. Below this, the cycle is abandoned without writing anything (checked after mount, before `config.json` is loaded, and again under load before each data write); an unreadable ADC read also blocks writes. `0` disables the check. Clamped to `0`–`4.2`. Sized for the XC6206 (assumed 3.3 V variant; package marking digit `3` + `K`): dropout is low (250 mV typ @ 100 mA for the 3.0 V type), so 3.5 V keeps the output above the ESP32-C3/SD 2.7 V floor even out of regulation. The ~200 mA guaranteed current limit is the tighter constraint -- ESP + SD bursts can exceed it at any input voltage, so measure the 3.3 V rail during writes if logs go missing at high voltage. If your variant is not 3.3 V, re-derive this from its datasheet dropout chart. |
 | `wait_for_time_sync` | bool | `false` | When `true`, the device blocks at a serial time-set prompt on boot. Cleared automatically after a successful set or a `c` keypress. |
 | `awake_hold_sec` | number | `5` | Seconds to stay awake (USB up) after each cycle before deep sleep — a programming window so flashing doesn't race a sub-second wake. Clamped to `0`–`3600`. |
@@ -327,7 +331,7 @@ no argument in a terminal to pick files interactively.
 
 ```sh
 python3 tools/analyze.py /path/to/data/
-python3 tools/analyze.py log.csv --chart sht41_humidity_rh --hourly bme280_pressure_hpa
+python3 tools/analyze.py log.csv --chart sht41_humidity_rh --hourly bme280_pressure_atm
 ```
 
 The firmware embeds this script and writes a copy to
@@ -401,7 +405,7 @@ on the first disconnect.
 ## Versioning
 
 Semantic versioning, single source of truth: `VERSION` in the top-level
-`CMakeLists.txt` (currently `1.9.2`), surfaced at runtime via
+`CMakeLists.txt` (currently `1.10.0`), surfaced at runtime via
 `esp_app_desc()`.
 
 - **MAJOR** — breaking change (e.g. log/config format)

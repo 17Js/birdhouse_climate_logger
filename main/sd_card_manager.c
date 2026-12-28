@@ -118,6 +118,29 @@ esp_err_t sd_card_ensure_analysis_script(void) {
     return ESP_OK;
 }
 
+/* Unit conversion at CSV-write time only: the log_entry_t stays
+ * canonical (deg C, Pa) so fusion/deltas are computed in deg C.
+ * The LOG_FAIL_VALUE sentinel passes through unconverted. */
+static bool units_are_fahrenheit(void) {
+    return strcmp(config_temperature_unit(), "fahrenheit") == 0;
+}
+static const char *temp_suffix(void) { return units_are_fahrenheit() ? "_f" : "_c"; }
+static float temp_convert(float c) { return units_are_fahrenheit() ? c * 9.0f / 5.0f + 32.0f : c; }
+static float temp_delta_convert(float dc) { return units_are_fahrenheit() ? dc * 9.0f / 5.0f : dc; }
+/* Returns the Pa->unit divisor; sets the column suffix and the
+ * number of decimals (atm needs 4: 0.01 atm is 10 hPa; Pa is an
+ * integer). Unknown values fall back to hPa. */
+static float pressure_divisor(int *decimals, const char **suffix) {
+    const char *u = config_pressure_unit();
+    if (strcmp(u, "kpa") == 0) { *decimals = 2; *suffix = "_kpa"; return 1000.0f; }
+    if (strcmp(u, "atm") == 0) { *decimals = 4; *suffix = "_atm"; return 101325.0f; }
+    if (strcmp(u, "pa") == 0)  { *decimals = 0; *suffix = "_pa";  return 1.0f; }
+    *decimals = 2; *suffix = "_hpa"; return 100.0f;
+}
+static float pressure_convert(float pa, float divisor) {
+    return pa == LOG_FAIL_VALUE ? pa : pa / divisor;
+}
+
 esp_err_t sd_card_write_entry(const log_entry_t *entry) {
     char log_path[256];
     /* A deep-sleep timer wake appends to the current log; any other
@@ -184,22 +207,36 @@ esp_err_t sd_card_write_entry(const log_entry_t *entry) {
         snprintf(row + strlen(row), sizeof(row) - strlen(row), __VA_ARGS__); first_row = false; } while (0)
     if (want_utc)   { APPEND_H( "timestamp_utc");   APPEND_R( "%s", entry->timestamp_utc); }
     if (want_local) { APPEND_H( "timestamp_local"); APPEND_R( "%s", entry->timestamp_local); }
+    /* Column suffixes and values follow config.temperature_unit /
+     * config.pressure_unit; header and row are built from the
+     * same converted values, so they can never disagree. */
+    int p_decimals; const char *p_suffix;
+    float p_divisor = pressure_divisor(&p_decimals, &p_suffix);
+    char p_fmt[8];
+    snprintf(p_fmt, sizeof(p_fmt), "%%.%df", p_decimals);
+    char col[64];
     if (want_sht41) {
-        APPEND_H( "sht41_temperature_c"); APPEND_R( "%.2f", entry->sht41_temperature_c);
+        snprintf(col, sizeof(col), "sht41_temperature%s", temp_suffix());
+        APPEND_H( "%s", col); APPEND_R( "%.2f", temp_convert(entry->sht41_temperature_c));
         APPEND_H( "sht41_humidity_rh");    APPEND_R( "%.2f", entry->sht41_humidity_rh);
     }
     if (want_bme) {
-        APPEND_H( "bme280_temperature_c"); APPEND_R( "%.2f", entry->bme280_temperature_c);
+        snprintf(col, sizeof(col), "bme280_temperature%s", temp_suffix());
+        APPEND_H( "%s", col); APPEND_R( "%.2f", temp_convert(entry->bme280_temperature_c));
         APPEND_H( "bme280_humidity_rh");    APPEND_R( "%.2f", entry->bme280_humidity_rh);
-        APPEND_H( "bme280_pressure_hpa");  APPEND_R( "%.2f", entry->bme280_pressure_hpa);
+        snprintf(col, sizeof(col), "bme280_pressure%s", p_suffix);
+        APPEND_H( "%s", col); APPEND_R( p_fmt, pressure_convert(entry->bme280_pressure_pa, p_divisor));
     }
     if (want_fused) {
-        APPEND_H( "temperature_c");        APPEND_R( "%.2f", entry->temperature_c);
+        snprintf(col, sizeof(col), "temperature%s", temp_suffix());
+        APPEND_H( "%s", col); APPEND_R( "%.2f", temp_convert(entry->temperature_c));
         APPEND_H( "humidity_rh");          APPEND_R( "%.2f", entry->humidity_rh);
-        APPEND_H( "bme280_pressure_hpa"); APPEND_R( "%.2f", entry->bme280_pressure_hpa);
+        snprintf(col, sizeof(col), "bme280_pressure%s", p_suffix);
+        APPEND_H( "%s", col); APPEND_R( p_fmt, pressure_convert(entry->bme280_pressure_pa, p_divisor));
     }
     if (want_deltas) {
-        APPEND_H( "temperature_delta_c"); APPEND_R( "%.2f", entry->temperature_delta_c);
+        snprintf(col, sizeof(col), "temperature_delta%s", temp_suffix());
+        APPEND_H( "%s", col); APPEND_R( "%.2f", temp_delta_convert(entry->temperature_delta_c));
         APPEND_H( "humidity_delta_rh");   APPEND_R( "%.2f", entry->humidity_delta_rh);
     }
     APPEND_H( "battery_voltage");   APPEND_R( "%.2f", entry->battery_voltage);
@@ -220,7 +257,8 @@ esp_err_t sd_card_write_entry(const log_entry_t *entry) {
                     config_get()->timezone, config_timezone_posix(),
                     config_firmware_version(), config_hardware_id());
         }
-        fprintf(f, " | sensors: %s", sc);
+        fprintf(f, " | sensors: %s | units: temperature=%s, pressure=%s", sc,
+                config_temperature_unit(), config_pressure_unit());
         if (want_fused) {
             fprintf(f, " (fused: inverse-variance weighted, SHT41 sigma %.1f C/%.1f %%RH, BME280 sigma %.1f C/%.1f %%RH)",
                     (double)SHT41_TEMP_SIGMA_C, (double)SHT41_HUMIDITY_SIGMA_RH,
