@@ -46,6 +46,7 @@ static void config_set_defaults(void) {
     snprintf(s_config.firmware_id, sizeof(s_config.firmware_id), "%s", DEFAULT_FIRMWARE_ID);
     snprintf(s_config.timezone, sizeof(s_config.timezone), "%s", DEFAULT_TIMEZONE);
     snprintf(s_config.timestamp_mode, sizeof(s_config.timestamp_mode), "both");
+    snprintf(s_config.sensor_columns, sizeof(s_config.sensor_columns), "both");
     s_config.sample_interval_min = DEEP_SLEEP_DURATION_MIN;
     s_config.min_battery_voltage = 3.5f;
     s_config.new_log_on_poweron = true;
@@ -184,6 +185,14 @@ const char *config_timestamp_mode(void) {
     return s_config.timestamp_mode;
 }
 
+const char *config_sensor_columns(void) {
+    return s_config.sensor_columns;
+}
+
+bool config_include_deltas(void) {
+    return s_config.include_deltas;
+}
+
 bool config_wait_for_time_sync(void) {
     return s_config.wait_for_time_sync;
 }
@@ -316,6 +325,8 @@ esp_err_t config_save(void) {
             (unsigned int)s_config.sd_fail_hold_sec,
             s_config.log_level_serial, s_config.log_level_file);
     fprintf(f, ",\n  \"timestamp_mode\": \"%s\"", s_config.timestamp_mode);
+    fprintf(f, ",\n  \"sensor_columns\": \"%s\"", s_config.sensor_columns);
+    fprintf(f, ",\n  \"include_deltas\": %s", s_config.include_deltas ? "true" : "false");
     fprintf(f, ",\n  \"min_battery_voltage\": %g", (double)s_config.min_battery_voltage);
     fprintf(f, ",\n  \"error_log_max_bytes\": %u", (unsigned int)s_config.error_log_max_bytes);
     fprintf(f, ",\n  \"new_log_on_poweron\": %s,\n  \"custom_log_name\": \"%s\",\n  \"active_log_READ_ONLY\": \"%s\",\n  \"debug_console\": %s", s_config.new_log_on_poweron ? "true" : "false", s_config.custom_log_name, s_config.active_log_read_only, s_config.debug_console ? "true" : "false");
@@ -409,6 +420,18 @@ esp_err_t config_load(void) {
         else if (strcasecmp(tmode, "utc") == 0) snprintf(s_config.timestamp_mode, sizeof(s_config.timestamp_mode), "utc");
         else if (strcasecmp(tmode, "local") == 0) snprintf(s_config.timestamp_mode, sizeof(s_config.timestamp_mode), "local");
         else ESP_LOGW(TAG, "Invalid timestamp_mode '%s'; keeping '%s'", tmode, s_config.timestamp_mode);
+    }
+    char smode[sizeof(s_config.sensor_columns)] = "";
+    if (json_get_string(buf, "sensor_columns", smode, sizeof(smode))) {
+        if (strcasecmp(smode, "both") == 0) snprintf(s_config.sensor_columns, sizeof(s_config.sensor_columns), "both");
+        else if (strcasecmp(smode, "sht41") == 0) snprintf(s_config.sensor_columns, sizeof(s_config.sensor_columns), "sht41");
+        else if (strcasecmp(smode, "bme280") == 0) snprintf(s_config.sensor_columns, sizeof(s_config.sensor_columns), "bme280");
+        else if (strcasecmp(smode, "fused") == 0) snprintf(s_config.sensor_columns, sizeof(s_config.sensor_columns), "fused");
+        else ESP_LOGW(TAG, "Invalid sensor_columns '%s'; keeping '%s'", smode, s_config.sensor_columns);
+    }
+    bool deltas = false;
+    if (json_get_bool(buf, "include_deltas", &deltas)) {
+        s_config.include_deltas = deltas;
     }
     char alog[ACTIVE_LOG_MAX_LEN + 1];
     /* Current name first, legacy "active_log" as a load-only alias. */

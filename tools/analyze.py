@@ -38,6 +38,10 @@ COLUMNS = [
     ("bme280_temperature_c", "BME280 temp", "°C"),
     ("bme280_humidity_rh", "BME280 humidity", "%RH"),
     ("bme280_pressure_hpa", "BME280 pressure", "hPa"),
+    ("temperature_c", "Fused temp", "°C"),
+    ("humidity_rh", "Fused humidity", "%RH"),
+    ("temperature_delta_c", "Δ temp SHT41-BME280", "°C"),
+    ("humidity_delta_rh", "Δ humidity SHT41-BME280", "%RH"),
     ("battery_voltage", "Battery", "V"),
 ]
 

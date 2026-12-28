@@ -173,6 +173,18 @@ timestamp_utc,timestamp_local,sht41_temperature_c,sht41_humidity_rh,bme280_tempe
 `"local"` (only `timestamp_local`) — the first line then reads
 `timestamps: utc` or `timestamps: local (<timezone> / <POSIX TZ>)`.
 
+`sensor_columns` selects the sensor columns (see Configuration):
+`"both"` (default, above), `"sht41"`, `"bme280"`, or `"fused"`
+(a single `temperature_c`/`humidity_rh` pair, inverse-variance
+weighted by datasheet typical accuracy, plus
+`bme280_pressure_hpa`). With `"include_deltas": true` the row also
+carries `temperature_delta_c` and `humidity_delta_rh`
+(SHT41 − BME280). The first line of each new log file records the
+sensor choice (`sensors: ...`), so files written under different
+settings stay self-describing. Changing `sensor_columns` or
+`include_deltas` only affects files minted after the change;
+appending to an existing file keeps its original header.
+
 | Column | Unit | Notes |
 | :--- | :--- | :--- |
 | `timestamp_utc` | `YYYY-MM-DD HH:MM:SS` | From the DS3231, always UTC |
@@ -197,6 +209,8 @@ log. Invalid or missing fields fall back to defaults.
   "sample_interval_min": 0.25,
   "timezone": "America/New_York",
   "timestamp_mode": "both",
+  "sensor_columns": "both",
+  "include_deltas": false,
   "min_battery_voltage": 3.5,
   "wait_for_time_sync": false,
   "awake_hold_sec": 5,
@@ -216,6 +230,8 @@ log. Invalid or missing fields fall back to defaults.
 | `sample_interval_min` | number | `1.0` | Minutes between samples; fractional values allowed (`0.5` = 30 s). Clamped to `0.05`–`1440`. |
 | `timezone` | string | `America/New_York` | IANA-style name from the built-in table (below) or a raw POSIX TZ string. Unknown names fall back to UTC. |
 | `timestamp_mode` | string | `"both"` | Timestamp column(s) in the data log: `"both"` (UTC + local), `"utc"`, or `"local"`. Invalid values keep `"both"`. The first line of each new log file records the choice. |
+| `sensor_columns` | string | `"both"` | Which temperature/humidity columns the data log carries: `"both"` (SHT41 and BME280 columns as-is), `"sht41"` or `"bme280"` (only that sensor), or `"fused"` (one `temperature_c` / `humidity_rh` pair — the inverse-variance weighted mean of the two sensors, using each sensor's datasheet typical accuracy as its 1-σ uncertainty: SHT41 ±0.2 °C / ±1.8 %RH, BME280 ±0.5 °C / ±3 %RH). Pressure is BME280-only: written for `"both"`/`"bme280"`/`"fused"`, omitted for `"sht41"`. Invalid values keep `"both"`. Fusion assumes both sensors see the same air; if they are stationed apart, the fused value is a weighted average of two places, not the truth at either one. If only one sensor reads OK the fused value is that sensor's; if both fail, `-999.00`. |
+| `include_deltas` | bool | `false` | Append `temperature_delta_c` and `humidity_delta_rh` (SHT41 minus BME280) after the sensor columns, independently of `sensor_columns`. Sentinel `-999.00` when either sensor failed. |
 | `min_battery_voltage` | number | `3.5` | Battery shutoff threshold in volts. Below this, the cycle is abandoned without writing anything (checked after mount, before `config.json` is loaded, and again under load before each data write); an unreadable ADC read also blocks writes. `0` disables the check. Clamped to `0`–`4.2`. Sized for the XC6206 (assumed 3.3 V variant; package marking digit `3` + `K`): dropout is low (250 mV typ @ 100 mA for the 3.0 V type), so 3.5 V keeps the output above the ESP32-C3/SD 2.7 V floor even out of regulation. The ~200 mA guaranteed current limit is the tighter constraint -- ESP + SD bursts can exceed it at any input voltage, so measure the 3.3 V rail during writes if logs go missing at high voltage. If your variant is not 3.3 V, re-derive this from its datasheet dropout chart. |
 | `wait_for_time_sync` | bool | `false` | When `true`, the device blocks at a serial time-set prompt on boot. Cleared automatically after a successful set or a `c` keypress. |
 | `awake_hold_sec` | number | `5` | Seconds to stay awake (USB up) after each cycle before deep sleep — a programming window so flashing doesn't race a sub-second wake. Clamped to `0`–`3600`. |
@@ -356,35 +372,41 @@ python3 tools/set_time.py --port /dev/cu.usbmodem101
 
 ## Building and flashing
 
-ESP-IDF **v6.1.1**, target `esp32c3`. The `export.sh` script fails on
-this machine (missing Python env); activate with:
+ESP-IDF **v6.1.1**, target `esp32c3`. `export.sh` / `idf.py` fail on
+this machine (missing IDF Python venv), so build with ninja directly:
 
 ```sh
-. ~/.espressif/tools/activate_idf_v6.1.1.sh
-idf.py set-target esp32c3
-idf.py build
-idf.py flash
+IDF_PATH=/Users/adam/.espressif/v6.1.1/esp-idf \
+IDF_TOOLS_PATH=/Users/adam/.espressif/tools \
+/Users/adam/.espressif/tools/ninja/1.12.1/ninja -C build
 ```
 
-Because the device deep-sleeps between short wake cycles, `idf.py flash`
-can lose the race against the wake window. Direct `esptool` from
-`build/` (after setting `awake_hold_sec` to a few seconds) is more
-reliable — poll for the `/dev/cu.usbmodem*` port and flash the instant
-it appears:
+Because the device deep-sleeps between short wake cycles, the USB
+port disappears most of the time — "no port" almost always means
+"board is asleep", not "board is unplugged". Flash with
+`tools/flash.py`, which polls `/dev` and flashes in-process the
+instant a port appears (the wake window can be a fraction of a
+second when `awake_hold_sec` is low, so a subprocess esptool
+usually misses it):
 
 ```sh
-cd build
-python -m esptool --chip esp32c3 -p /dev/cu.usbmodem101 -b 460800 \
-  --before default-reset --after hard-reset write-flash "@flash_args"
+/Users/adam/.espressif/tools/python/v6.1.1/venv/bin/python tools/flash.py
 ```
 
-The USB port disappears during deep sleep; monitoring must poll/reopen
-the port continuously rather than assuming a persistent connection.
+`tools/flash.sh` is a shell fallback (build + poll + `esptool.py`)
+that will miss short wake windows. For a generous window, set
+`"awake_hold_sec": 120` in `config.json` and reset, or remove the
+SD card (`sd_fail_hold_sec`, default 10 s, then applies).
+
+To watch the console across sleep/wake cycles, use
+`tools/monitor.py` (same venv Python): it polls for the port,
+prints while awake, and reopens on the next wake instead of dying
+on the first disconnect.
 
 ## Versioning
 
 Semantic versioning, single source of truth: `VERSION` in the top-level
-`CMakeLists.txt` (currently `1.3.0`), surfaced at runtime via
+`CMakeLists.txt` (currently `1.9.0`), surfaced at runtime via
 `esp_app_desc()`.
 
 - **MAJOR** — breaking change (e.g. log/config format)
@@ -407,7 +429,10 @@ Semantic versioning, single source of truth: `VERSION` in the top-level
 └── tools/
     ├── set_time.py         # host script to set the RTC over USB
     ├── debug.py            # host script: interactive SD debug console over USB
-    └── analyze.py          # terminal dashboard for CSV logs (also embedded on-card)
+    ├── analyze.py          # terminal dashboard for CSV logs (also embedded on-card)
+    ├── flash.py            # poll for the port and flash, even while asleep
+    ├── flash.sh            # shell fallback for flashing (poll + esptool.py)
+    └── monitor.py          # sleep-aware serial monitor (reopens on each wake)
 ```
 
 ## Troubleshooting

@@ -81,6 +81,20 @@ typedef struct {
      * timestamp_local. The first line of each new log file notes
      * the basis (and the timezone when local is involved). */
     char timestamp_mode[16];
+    /* Which temperature/humidity columns the data log carries:
+     * "both" (default) writes the SHT41 and BME280 columns as-is,
+     * "sht41" / "bme280" write only that sensor, and "fused"
+     * writes a single temperature_c / humidity_rh pair -- the
+     * inverse-variance weighted mean of the two sensors by their
+     * datasheet typical accuracies (see sensor_manager.h).
+     * Pressure is BME280-only, so it is written whenever BME280
+     * or "fused" is selected, and omitted for "sht41".
+     * Fusion assumes both sensors see the same air. */
+    char sensor_columns[16];
+    /* When true, append temperature_delta_c and
+     * humidity_delta_rh (SHT41 minus BME280) after the sensor
+     * columns, independently of sensor_columns. Default false. */
+    bool include_deltas;
     /* Battery shutoff threshold in volts (config key
      * "min_battery_voltage"). If the measured battery voltage is
      * below this, the cycle is abandoned before the SD card is
@@ -176,6 +190,14 @@ float config_peek_min_battery_voltage(void);
 /* Timestamp column selection: "both", "utc", or "local"
  * (config.timestamp_mode; default "both"). */
 const char *config_timestamp_mode(void);
+
+/* Sensor column selection: "both", "sht41", "bme280", or
+ * "fused" (config.sensor_columns; default "both"). */
+const char *config_sensor_columns(void);
+
+/* Whether to append SHT41-minus-BME280 delta columns
+ * (config.include_deltas; default false). */
+bool config_include_deltas(void);
 
 /* Current value of wait_for_time_sync. */
 bool config_wait_for_time_sync(void);

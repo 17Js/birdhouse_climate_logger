@@ -154,45 +154,79 @@ esp_err_t sd_card_write_entry(const log_entry_t *entry) {
         ESP_LOGE(TAG, "Failed to open %s for writing", log_path);
         return ESP_FAIL;
     }
+    /* sensor_columns selects the temperature/humidity columns:
+     * "both" (default) writes both sensors' columns, "sht41" /
+     * "bme280" write only that sensor, and "fused" writes the
+     * single inverse-variance weighted pair. Pressure is
+     * BME280-only: written for "both"/"bme280"/"fused", omitted
+     * for "sht41". include_deltas appends the SHT41-minus-BME280
+     * deltas after the sensor columns, independently of the above. */
+    const char *sc = config_sensor_columns();
+    bool want_sht41 = (strcmp(sc, "both") == 0 || strcmp(sc, "sht41") == 0);
+    bool want_bme = (strcmp(sc, "both") == 0 || strcmp(sc, "bme280") == 0);
+    bool want_fused = (strcmp(sc, "fused") == 0);
+    bool want_deltas = config_include_deltas();
+
+    /* Append one column (header name / string / %.2f float / int)
+     * to buf, comma-separated. Keeps header and row in lockstep
+     * for every timestamp_mode x sensor_columns x include_deltas
+     * combination without duplicated format strings. */
+    char header[512] = "";
+    char row[512] = "";
+    bool first = true;
+    #define APPEND_COL(buf, ...) do { if (!first) strncat(buf, ",", sizeof(buf) - strlen(buf) - 1); \
+        snprintf(buf + strlen(buf), sizeof(buf) - strlen(buf), __VA_ARGS__); first = false; } while (0)
+    if (want_utc)   { APPEND_COL(header, "timestamp_utc");   APPEND_COL(row, "%s", entry->timestamp_utc); }
+    if (want_local) { APPEND_COL(header, "timestamp_local"); APPEND_COL(row, "%s", entry->timestamp_local); }
+    if (want_sht41) {
+        APPEND_COL(header, "sht41_temperature_c"); APPEND_COL(row, "%.2f", entry->sht41_temperature_c);
+        APPEND_COL(header, "sht41_humidity_rh");    APPEND_COL(row, "%.2f", entry->sht41_humidity_rh);
+    }
+    if (want_bme) {
+        APPEND_COL(header, "bme280_temperature_c"); APPEND_COL(row, "%.2f", entry->bme280_temperature_c);
+        APPEND_COL(header, "bme280_humidity_rh");    APPEND_COL(row, "%.2f", entry->bme280_humidity_rh);
+        APPEND_COL(header, "bme280_pressure_hpa");  APPEND_COL(row, "%.2f", entry->bme280_pressure_hpa);
+    }
+    if (want_fused) {
+        APPEND_COL(header, "temperature_c");        APPEND_COL(row, "%.2f", entry->temperature_c);
+        APPEND_COL(header, "humidity_rh");          APPEND_COL(row, "%.2f", entry->humidity_rh);
+        APPEND_COL(header, "bme280_pressure_hpa"); APPEND_COL(row, "%.2f", entry->bme280_pressure_hpa);
+    }
+    if (want_deltas) {
+        APPEND_COL(header, "temperature_delta_c"); APPEND_COL(row, "%.2f", entry->temperature_delta_c);
+        APPEND_COL(header, "humidity_delta_rh");   APPEND_COL(row, "%.2f", entry->humidity_delta_rh);
+    }
+    APPEND_COL(header, "battery_voltage");   APPEND_COL(row, "%.2f", entry->battery_voltage);
+    APPEND_COL(header, "timestamp_fallback"); APPEND_COL(row, "%d", entry->timestamp_fallback ? 1 : 0);
+    #undef APPEND_COL
+
     if (is_new) {
         if (want_utc && want_local) {
-            fprintf(f, "# Birdhouse Climate Logger | timestamps: utc+local (%s / %s) | firmware v%s | %s\n",
+            fprintf(f, "# Birdhouse Climate Logger | timestamps: utc+local (%s / %s) | firmware v%s | %s",
                     config_get()->timezone, config_timezone_posix(),
                     config_firmware_version(), config_hardware_id());
         } else if (want_utc) {
-            fprintf(f, "# Birdhouse Climate Logger | timestamps: utc | firmware v%s | %s\n",
+            fprintf(f, "# Birdhouse Climate Logger | timestamps: utc | firmware v%s | %s",
                     config_firmware_version(), config_hardware_id());
         } else {
-            fprintf(f, "# Birdhouse Climate Logger | timestamps: local (%s / %s) | firmware v%s | %s\n",
+            fprintf(f, "# Birdhouse Climate Logger | timestamps: local (%s / %s) | firmware v%s | %s",
                     config_get()->timezone, config_timezone_posix(),
                     config_firmware_version(), config_hardware_id());
         }
-        /* Header: only the selected timestamp column(s), then the
-         * remaining columns in fixed order. */
-        if (want_utc) fputs("timestamp_utc,", f);
-        if (want_local) fputs("timestamp_local,", f);
-        fputs("sht41_temperature_c,sht41_humidity_rh,bme280_temperature_c,"
-              "bme280_humidity_rh,bme280_pressure_hpa,battery_voltage,"
-              "timestamp_fallback\n", f);
+        fprintf(f, " | sensors: %s", sc);
+        if (want_fused) {
+            fprintf(f, " (fused: inverse-variance weighted, SHT41 sigma %.1f C/%.1f %%RH, BME280 sigma %.1f C/%.1f %%RH)",
+                    (double)SHT41_TEMP_SIGMA_C, (double)SHT41_HUMIDITY_SIGMA_RH,
+                    (double)BME280_TEMP_SIGMA_C, (double)BME280_HUMIDITY_SIGMA_RH);
+        }
+        if (want_deltas) fprintf(f, " | deltas: sht41-bme280");
+        fputc('\n', f);
+        fprintf(f, "%s\n", header);
     }
-
-    /* Failed measurements are LOG_FAIL_VALUE (-999.00); timestamp_fallback
-     * is 1 when the timestamps are the 1970-01-01 RTC-failure fallback. */
-    /* Write the row column by column so a single- or dual-timestamp
-     * mode needs no duplicated format strings. */
-    int written = 0;
-    if (want_utc)   written += fprintf(f, "%s", entry->timestamp_utc);
-    if (want_utc && want_local) written += fputc(',', f);
-    if (want_local) written += fprintf(f, "%s", entry->timestamp_local);
-    written += fprintf(f, ",%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%d\n",
-                       entry->sht41_temperature_c,
-                       entry->sht41_humidity_rh,
-                       entry->bme280_temperature_c,
-                       entry->bme280_humidity_rh,
-                       entry->bme280_pressure_hpa,
-                       entry->battery_voltage,
-                       entry->timestamp_fallback ? 1 : 0);
-    if (written < 0) {
+    /* Failed measurements are LOG_FAIL_VALUE (-999.00); deltas and
+     * the fused pair fall back to the sentinel when their inputs
+     * are unavailable. */
+    if (fprintf(f, "%s\n", row) < 0) {
         ESP_LOGE(TAG, "Failed to write log entry");
         fclose(f);
         return ESP_FAIL;

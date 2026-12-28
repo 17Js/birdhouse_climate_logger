@@ -379,6 +379,31 @@ esp_err_t sensor_mgmt_deinit(void) {
     return ESP_OK;
 }
 
+/* Inverse-variance weighted mean of two readings, using each
+ * sensor's datasheet typical accuracy as its 1-sigma uncertainty.
+ * A failed (sentinel) reading is dropped; with only one valid
+ * reading the fused value is that reading, and with none it is
+ * the sentinel. */
+static float fuse_value(float a, float sigma_a, float b, float sigma_b) {
+    bool a_ok = a > LOG_FAIL_VALUE;
+    bool b_ok = b > LOG_FAIL_VALUE;
+    if (a_ok && b_ok) {
+        float wa = 1.0f / (sigma_a * sigma_a);
+        float wb = 1.0f / (sigma_b * sigma_b);
+        return (a * wa + b * wb) / (wa + wb);
+    }
+    if (a_ok) return a;
+    if (b_ok) return b;
+    return LOG_FAIL_VALUE;
+}
+
+static float delta_value(float sht41, float bme280) {
+    if (sht41 > LOG_FAIL_VALUE && bme280 > LOG_FAIL_VALUE) {
+        return sht41 - bme280;
+    }
+    return LOG_FAIL_VALUE;
+}
+
 esp_err_t sensor_mgmt_read_all(sensor_data_t *data, log_entry_t *entry) {
     /* Each sensor is independent: a failure marks only that sensor's
      * fields with the sentinel and the cycle still logs the rest. */
@@ -400,6 +425,20 @@ esp_err_t sensor_mgmt_read_all(sensor_data_t *data, log_entry_t *entry) {
     entry->bme280_temperature_c = data->bme280.temperature_c;
     entry->bme280_humidity_rh = data->bme280.humidity_rh;
     entry->bme280_pressure_hpa = data->bme280.pressure_hpa;
+    /* Fused and delta columns are always computed; the CSV writer
+     * decides which ones to emit (sensor_columns / include_deltas).
+     * Fusion assumes both sensors see the same air -- if they are
+     * stationed apart, the fused value is a weighted average of
+     * two places, not the truth at either one. */
+    entry->temperature_c = fuse_value(data->sht41.temperature_c, SHT41_TEMP_SIGMA_C,
+                                      data->bme280.temperature_c, BME280_TEMP_SIGMA_C);
+    entry->humidity_rh = fuse_value(data->sht41.humidity_rh, SHT41_HUMIDITY_SIGMA_RH,
+                                    data->bme280.humidity_rh, BME280_HUMIDITY_SIGMA_RH);
+    entry->temperature_delta_c = delta_value(data->sht41.temperature_c, data->bme280.temperature_c);
+    entry->humidity_delta_rh = delta_value(data->sht41.humidity_rh, data->bme280.humidity_rh);
+    ESP_LOGD(TAG, "Fused: %.2f C, %.2f %%RH (dT %+.2f C, dRH %+.2f %%RH)",
+             entry->temperature_c, entry->humidity_rh,
+             entry->temperature_delta_c, entry->humidity_delta_rh);
     entry->battery_voltage = read_battery_voltage();
     entry->timestamp_fallback = false;
 

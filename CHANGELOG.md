@@ -4,6 +4,25 @@ All notable changes to the Birdhouse Climate Logger firmware are
 documented here. Versioning is semantic: MAJOR = breaking change,
 MINOR = new features, PATCH = bug fixes only.
 
+## [1.9.0] — 2026-12-27
+
+- **Sensor fusion and deltas (`sensor_columns`, `include_deltas`).**
+  One `sensor_columns` setting chooses the temperature/humidity
+  columns: `"both"` (default, previous behaviour), `"sht41"`,
+  `"bme280"`, or `"fused"` -- a single `temperature_c` /
+  `humidity_rh` pair computed as the inverse-variance weighted mean
+  of the two sensors, using datasheet typical accuracies as 1-sigma
+  uncertainties (SHT41 +-0.2 C / +-1.8 %RH; BME280 +-0.5 C / +-3
+  %RH; fused sigma ~0.19 C / 1.52 %RH). If only one sensor reads OK
+  the fused value is that sensor's; if both fail it is the -999.00
+  sentinel. Pressure stays BME280-only and is omitted only for
+  `"sht41"`. `include_deltas` independently appends
+  `temperature_delta_c` and `humidity_delta_rh` (SHT41 minus BME280).
+  The header comment of each new log file records the sensor mode
+  (and the fusion weights). Fusion assumes both sensors see the
+  same air. `tools/analyze.py` picks up the new columns (missing
+  columns in older files read as no data).
+
 ## [1.8.0] — 2026-12-27
 
 - **Battery shutoff (`min_battery_voltage`, default 3.5 V).**

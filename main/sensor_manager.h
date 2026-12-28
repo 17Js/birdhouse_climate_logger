@@ -32,6 +32,20 @@ typedef struct {
  * in the CSV. Do not invent per-module sentinels. */
 #define LOG_FAIL_VALUE (-999.0f)
 
+/* Datasheet typical accuracies, used as 1-sigma uncertainties for
+ * the inverse-variance fusion in sensor_mgmt_read_all() (the
+ * "most likely" value is the uncertainty-weighted mean; the
+ * fused sigma is 1/sqrt(sum(1/sigma^2)) -- 0.19 C / 1.52 %RH).
+ * SHT41: Sensirion SHT4x datasheet, typ. +-0.2 C and +-1.8 %RH.
+ * BME280: Bosch BST-BME280-DS001, +-0.5 C (0..65 C full accuracy)
+ * and +-3 %RH (20..80 %RH, 25 C). These are typical values under
+ * those conditions, not guaranteed maxima -- treat the fused
+ * value as a best estimate, not a calibrated truth. */
+#define SHT41_TEMP_SIGMA_C    0.2f
+#define SHT41_HUMIDITY_SIGMA_RH 1.8f
+#define BME280_TEMP_SIGMA_C   0.5f
+#define BME280_HUMIDITY_SIGMA_RH 3.0f
+
 /* CSV row (see sd_card_manager.c for the format string). A failed
  * sensor leaves its fields at the LOG_FAIL_VALUE sentinel. */
 typedef struct {
@@ -44,6 +58,18 @@ typedef struct {
     float bme280_temperature_c;
     float bme280_humidity_rh;
     float bme280_pressure_hpa;
+    /* Fused (calibrated) temperature/humidity: inverse-variance
+     * weighted mean of the two sensors by the sigmas above. If
+     * only one sensor read OK, the fused value is that sensor's;
+     * if both failed, the sentinel. Written only when
+     * sensor_columns is "fused". Pressure has no SHT41
+     * counterpart, so it is never fused. */
+    float temperature_c;
+    float humidity_rh;
+    /* Signed differences, SHT41 minus BME280. Written only when
+     * include_deltas is true; sentinel when either sensor failed. */
+    float temperature_delta_c;
+    float humidity_delta_rh;
     float battery_voltage;
     /* 1 if the RTC could not be read and both timestamps are the
      * 1970-01-01 fallback; 0 otherwise. */
