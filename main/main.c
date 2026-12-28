@@ -234,6 +234,29 @@ void app_main(void)
             vTaskDelay(pdMS_TO_TICKS(2000));
         }
     }
+    // 2b. Battery shutoff: now that the card is mounted (mounting
+    //     itself writes nothing) but BEFORE config_load() -- which
+    //     can write a fresh default config.json -- check the
+    //     battery. Below min_battery_voltage the regulator can
+    //     sag under SD load and a write could tear a sector, so
+    //     abandon the cycle without writing anything at all: no
+    //     config, identity, data, analyze.py, or error-log writes.
+    //     An unreadable ADC (LOG_FAIL_VALUE) is treated as too low:
+    //     fail safe. Uses config_peek_min_battery_voltage() (raw
+    //     key read, no side effects) so the configured threshold
+    //     -- including 0 to disable -- is honoured; it is
+    //     re-checked against the loaded threshold before the data
+    //     write below.
+    if (sd_ok) {
+        float v = read_battery_voltage();
+        float min_v = config_peek_min_battery_voltage();
+        if (min_v > 0 && (v <= LOG_FAIL_VALUE || v < min_v)) {
+            ESP_LOGW(TAG, "Battery %.2f V below shutoff threshold %.2f V (or unreadable); skipping cycle, no SD writes", v, min_v);
+            fflush(stdout);
+            shutdown_and_sleep();
+        }
+    }
+
     bool config_ok = false;
     if (!sd_ok) {
         /* No card: config cannot be read, so config_sd_fail_hold_sec()
@@ -313,8 +336,15 @@ void app_main(void)
     log_entry_t log_entry = {0};
 
     if (sensor_mgmt_read_all(&sensor_data, &log_entry) == ESP_OK) {
-        // 6. Log to SD Card
-        if (sd_card_write_entry(&log_entry) != ESP_OK) {
+        /* 6. Log to SD Card -- but only if the battery, measured
+         * under load moments ago, still clears the loaded
+         * threshold. A sag below it now means the regulator may
+         * fail mid-write, so drop this sample rather than risk
+         * corrupting the card. */
+        float min_v = config_min_battery_voltage();
+        if (min_v > 0 && (log_entry.battery_voltage <= LOG_FAIL_VALUE || log_entry.battery_voltage < min_v)) {
+            ESP_LOGW(TAG, "Battery %.2f V below shutoff threshold %.2f V under load; skipping SD write", log_entry.battery_voltage, min_v);
+        } else if (sd_card_write_entry(&log_entry) != ESP_OK) {
             ESP_LOGE(TAG, "Failed to write to SD card!");
         }
     } else {

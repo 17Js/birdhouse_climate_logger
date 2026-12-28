@@ -197,6 +197,7 @@ log. Invalid or missing fields fall back to defaults.
   "sample_interval_min": 0.25,
   "timezone": "America/New_York",
   "timestamp_mode": "both",
+  "min_battery_voltage": 3.5,
   "wait_for_time_sync": false,
   "awake_hold_sec": 5,
   "sd_fail_hold_sec": 10,
@@ -215,6 +216,7 @@ log. Invalid or missing fields fall back to defaults.
 | `sample_interval_min` | number | `1.0` | Minutes between samples; fractional values allowed (`0.5` = 30 s). Clamped to `0.05`–`1440`. |
 | `timezone` | string | `America/New_York` | IANA-style name from the built-in table (below) or a raw POSIX TZ string. Unknown names fall back to UTC. |
 | `timestamp_mode` | string | `"both"` | Timestamp column(s) in the data log: `"both"` (UTC + local), `"utc"`, or `"local"`. Invalid values keep `"both"`. The first line of each new log file records the choice. |
+| `min_battery_voltage` | number | `3.5` | Battery shutoff threshold in volts. Below this, the cycle is abandoned without writing anything (checked after mount, before `config.json` is loaded, and again under load before each data write); an unreadable ADC read also blocks writes. `0` disables the check. Clamped to `0`–`4.2`. Sized for the XC6206 (assumed 3.3 V variant; package marking digit `3` + `K`): dropout is low (250 mV typ @ 100 mA for the 3.0 V type), so 3.5 V keeps the output above the ESP32-C3/SD 2.7 V floor even out of regulation. The ~200 mA guaranteed current limit is the tighter constraint -- ESP + SD bursts can exceed it at any input voltage, so measure the 3.3 V rail during writes if logs go missing at high voltage. If your variant is not 3.3 V, re-derive this from its datasheet dropout chart. |
 | `wait_for_time_sync` | bool | `false` | When `true`, the device blocks at a serial time-set prompt on boot. Cleared automatically after a successful set or a `c` keypress. |
 | `awake_hold_sec` | number | `5` | Seconds to stay awake (USB up) after each cycle before deep sleep — a programming window so flashing doesn't race a sub-second wake. Clamped to `0`–`3600`. |
 | `sd_fail_hold_sec` | number | `10` | Seconds to stay awake (USB up) after the SD card fails to mount (3 attempts, 2 s apart) before deep sleep. This is the fallback flashing window when there is no card to read the config from, so the built-in default of 10 applies even before any config loads. Clamped to `0`–`3600`. |

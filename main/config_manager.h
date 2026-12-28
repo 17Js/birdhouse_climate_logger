@@ -81,6 +81,24 @@ typedef struct {
      * timestamp_local. The first line of each new log file notes
      * the basis (and the timezone when local is involved). */
     char timestamp_mode[16];
+    /* Battery shutoff threshold in volts (config key
+     * "min_battery_voltage"). If the measured battery voltage is
+     * below this, the cycle is abandoned before the SD card is
+     * mounted or written at all (and re-checked just before each
+     * data write), so a sagging regulator cannot corrupt the card.
+     * Default 3.5; 0 disables the check. Clamped to 0..4.2 on load.
+     * 3.5 is sized for the XC6206 regulator (assumed 3.3 V variant;
+     * marking digit 3 + 'K' on the package). Its dropout is low
+     * (250 mV typ @ 100 mA for the 3.0 V type, less for higher
+     * output types), so at 3.5 V in the output stays above the
+     * ESP32-C3 / SD card 2.7 V floor even out of regulation. The
+     * tighter constraint is current, not voltage: the XC6206
+     * guarantees only ~200 mA, which ESP + SD bursts can exceed
+     * at any input voltage -- measure the 3.3 V rail during
+     * writes if logs go missing at high battery voltage. If your
+     * variant is not 3.3 V, re-derive this threshold from its
+     * dropout (datasheet electrical-characteristics chart). */
+    float min_battery_voltage;
     /* Size cap for the /sdcard/logs/errors_v<version>_<HID>.log file. When
      * appending would exceed it, the old file is rotated to
      * "<name>.1" (replacing any previous backup) and a fresh
@@ -143,6 +161,17 @@ uint32_t config_sd_fail_hold_sec(void);
 /* Size cap (bytes) for the /sdcard/logs/errors_v<version>_<HID>.log file (default 65536,
  * used even before config_load()). */
 uint32_t config_error_log_max_bytes(void);
+
+/* Battery shutoff threshold in volts (config.min_battery_voltage;
+ * default 3.5, 0 = disabled). Before config_load() the struct is
+ * zero-initialised, so fall back to the default 3.5 then. */
+float config_min_battery_voltage(void);
+
+/* Pre-load peek at "min_battery_voltage" in CONFIG_PATH for the
+ * battery shutoff guard, which runs before the SD card is mounted
+ * and before config_load(). Returns 3.5 (the default) if the
+ * card/file/key is missing or invalid. No side effects. */
+float config_peek_min_battery_voltage(void);
 
 /* Timestamp column selection: "both", "utc", or "local"
  * (config.timestamp_mode; default "both"). */

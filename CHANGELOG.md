@@ -4,6 +4,23 @@ All notable changes to the Birdhouse Climate Logger firmware are
 documented here. Versioning is semantic: MAJOR = breaking change,
 MINOR = new features, PATCH = bug fixes only.
 
+## [1.8.0] — 2026-12-27
+
+- **Battery shutoff (`min_battery_voltage`, default 3.5 V).**
+  The battery is checked after mounting but before `config_load()`
+  (so no config/identity/data/error-log writes happen on a weak
+  battery) and again on the under-load reading just before each
+  data write. Below the threshold -- or if the ADC read fails --
+  the cycle is abandoned without writing. `0` disables the check;
+  values are clamped to 0..4.2 V. Note the pre-load guard uses a
+  raw key peek, so a custom threshold (including `0`) is honoured
+  before any write. Sized for the XC6206 (assumed 3.3 V variant):
+  its dropout is low (250 mV typ @ 100 mA for the 3.0 V type), so
+  3.5 V keeps the output above the ESP32-C3/SD 2.7 V floor even
+  out of regulation; the ~200 mA current limit is the tighter
+  constraint during SD bursts. If your variant is not 3.3 V,
+  re-derive the threshold from its datasheet dropout chart.
+
 ## [1.7.0] — 2026-12-27
 
 - **`timestamp_mode` config option.** `"both"` (default, previous

@@ -47,6 +47,7 @@ static void config_set_defaults(void) {
     snprintf(s_config.timezone, sizeof(s_config.timezone), "%s", DEFAULT_TIMEZONE);
     snprintf(s_config.timestamp_mode, sizeof(s_config.timestamp_mode), "both");
     s_config.sample_interval_min = DEEP_SLEEP_DURATION_MIN;
+    s_config.min_battery_voltage = 3.5f;
     s_config.new_log_on_poweron = true;
     s_config.error_log_max_bytes = 65536;
     s_config.awake_hold_sec = 5; /* dev-friendly default: never sleep instantly on a fresh card */
@@ -130,6 +131,31 @@ static int json_get_bool(const char *buf, const char *key, bool *out) {
 
 double config_sample_interval_min(void) {
     return s_config.sample_interval_min;
+}
+
+float config_min_battery_voltage(void) {
+    return s_loaded ? s_config.min_battery_voltage : 3.5f;
+}
+
+float config_peek_min_battery_voltage(void) {
+    /* Pre-load peek used by the battery shutoff guard in main.c,
+     * which runs after the SD card is mounted but before
+     * config_load() has parsed the file. Reads only the raw
+     * "min_battery_voltage" value from CONFIG_PATH (no defaults
+     * written, no side effects);
+     * falls back to the 3.5 V default when the card/file/key is
+     * missing or invalid. */
+    FILE *f = fopen(CONFIG_PATH, "r");
+    if (f == NULL) return 3.5f;
+    char buf[1024];
+    size_t n = fread(buf, 1, sizeof(buf) - 1, f);
+    fclose(f);
+    buf[n] = '\0';
+    double v = 0;
+    if (json_get_number(buf, "min_battery_voltage", &v) && v >= 0 && v <= 4.2) {
+        return (float)v;
+    }
+    return 3.5f;
 }
 
 uint32_t config_awake_hold_sec(void) {
@@ -290,6 +316,7 @@ esp_err_t config_save(void) {
             (unsigned int)s_config.sd_fail_hold_sec,
             s_config.log_level_serial, s_config.log_level_file);
     fprintf(f, ",\n  \"timestamp_mode\": \"%s\"", s_config.timestamp_mode);
+    fprintf(f, ",\n  \"min_battery_voltage\": %g", (double)s_config.min_battery_voltage);
     fprintf(f, ",\n  \"error_log_max_bytes\": %u", (unsigned int)s_config.error_log_max_bytes);
     fprintf(f, ",\n  \"new_log_on_poweron\": %s,\n  \"custom_log_name\": \"%s\",\n  \"active_log_READ_ONLY\": \"%s\",\n  \"debug_console\": %s", s_config.new_log_on_poweron ? "true" : "false", s_config.custom_log_name, s_config.active_log_read_only, s_config.debug_console ? "true" : "false");
     /* active_log_READ_ONLY is firmware-managed: it records the
@@ -404,6 +431,15 @@ esp_err_t config_load(void) {
     bool wait_sync = false;
     if (json_get_bool(buf, "wait_for_time_sync", &wait_sync)) {
         s_config.wait_for_time_sync = wait_sync;
+    }
+    double min_volt = 0;
+    if (json_get_number(buf, "min_battery_voltage", &min_volt)) {
+        if (min_volt < 0 || min_volt > 4.2) {
+            ESP_LOGW(TAG, "Invalid min_battery_voltage %g (must be 0..4.2); keeping %g",
+                     min_volt, (double)s_config.min_battery_voltage);
+        } else {
+            s_config.min_battery_voltage = (float)min_volt; /* 0 disables the check */
+        }
     }
     double hold = 0;
     if (json_get_number(buf, "awake_hold_sec", &hold)) {
