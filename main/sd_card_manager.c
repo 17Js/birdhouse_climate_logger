@@ -8,6 +8,7 @@
 #include "driver/gpio.h"
 #include "esp_sleep.h"
 #include <stdio.h>
+#include <string.h>
 #include <errno.h>
 #include <sys/stat.h>
 
@@ -137,8 +138,15 @@ esp_err_t sd_card_write_entry(const log_entry_t *entry) {
     if (sd_card_ensure_analysis_script() != ESP_OK) {
         ESP_LOGW(TAG, "Could not update %s/analyze.py (continuing)", DATA_DIR);
     }
-    /* Header goes in only when the file is new/empty: each file is
-     * minted fresh per power-on, so this runs once per file. */
+    /* timestamp_mode selects the timestamp column(s): "both" (default)
+     * writes UTC + local, "utc" only UTC, "local" only local. The
+     * basis is recorded in a '#' comment line at the top of each new
+     * file so the file is self-describing. */
+    const char *mode = config_timestamp_mode();
+    bool want_utc = (strcmp(mode, "local") != 0);
+    bool want_local = (strcmp(mode, "utc") != 0);
+    /* Header + comment go in only when the file is new/empty: each
+     * file is minted fresh per power-on, so this runs once per file. */
     struct stat st;
     bool is_new = (stat(log_path, &st) != 0) || st.st_size == 0;
     FILE *f = fopen(log_path, "a");
@@ -147,22 +155,43 @@ esp_err_t sd_card_write_entry(const log_entry_t *entry) {
         return ESP_FAIL;
     }
     if (is_new) {
-        fprintf(f, "timestamp_utc,timestamp_local,sht41_temperature_c,sht41_humidity_rh,"
-                   "bme280_temperature_c,bme280_humidity_rh,bme280_pressure_hpa,battery_voltage,timestamp_fallback\n");
+        if (want_utc && want_local) {
+            fprintf(f, "# Birdhouse Climate Logger | timestamps: utc+local (%s / %s) | firmware v%s | %s\n",
+                    config_get()->timezone, config_timezone_posix(),
+                    config_firmware_version(), config_hardware_id());
+        } else if (want_utc) {
+            fprintf(f, "# Birdhouse Climate Logger | timestamps: utc | firmware v%s | %s\n",
+                    config_firmware_version(), config_hardware_id());
+        } else {
+            fprintf(f, "# Birdhouse Climate Logger | timestamps: local (%s / %s) | firmware v%s | %s\n",
+                    config_get()->timezone, config_timezone_posix(),
+                    config_firmware_version(), config_hardware_id());
+        }
+        /* Header: only the selected timestamp column(s), then the
+         * remaining columns in fixed order. */
+        if (want_utc) fputs("timestamp_utc,", f);
+        if (want_local) fputs("timestamp_local,", f);
+        fputs("sht41_temperature_c,sht41_humidity_rh,bme280_temperature_c,"
+              "bme280_humidity_rh,bme280_pressure_hpa,battery_voltage,"
+              "timestamp_fallback\n", f);
     }
 
     /* Failed measurements are LOG_FAIL_VALUE (-999.00); timestamp_fallback
-     * is 1 when both timestamps are the 1970-01-01 RTC-failure fallback. */
-    int written = fprintf(f, "%s,%s,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%d\n",
-                          entry->timestamp_utc,
-                          entry->timestamp_local,
-                          entry->sht41_temperature_c,
-                          entry->sht41_humidity_rh,
-                          entry->bme280_temperature_c,
-                          entry->bme280_humidity_rh,
-                          entry->bme280_pressure_hpa,
-                          entry->battery_voltage,
-                          entry->timestamp_fallback ? 1 : 0);
+     * is 1 when the timestamps are the 1970-01-01 RTC-failure fallback. */
+    /* Write the row column by column so a single- or dual-timestamp
+     * mode needs no duplicated format strings. */
+    int written = 0;
+    if (want_utc)   written += fprintf(f, "%s", entry->timestamp_utc);
+    if (want_utc && want_local) written += fputc(',', f);
+    if (want_local) written += fprintf(f, "%s", entry->timestamp_local);
+    written += fprintf(f, ",%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%d\n",
+                       entry->sht41_temperature_c,
+                       entry->sht41_humidity_rh,
+                       entry->bme280_temperature_c,
+                       entry->bme280_humidity_rh,
+                       entry->bme280_pressure_hpa,
+                       entry->battery_voltage,
+                       entry->timestamp_fallback ? 1 : 0);
     if (written < 0) {
         ESP_LOGE(TAG, "Failed to write log entry");
         fclose(f);

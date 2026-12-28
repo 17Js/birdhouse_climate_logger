@@ -75,6 +75,12 @@ typedef struct {
      * load rail on, until 'q' is entered; then it shuts down as
      * usual. Debugging aid only: it never sleeps until you quit. */
     bool debug_console;
+    /* Which timestamp column(s) the data log carries: "both"
+     * (default) writes timestamp_utc and timestamp_local, "utc"
+     * writes only timestamp_utc, "local" writes only
+     * timestamp_local. The first line of each new log file notes
+     * the basis (and the timezone when local is involved). */
+    char timestamp_mode[16];
     /* Size cap for the /sdcard/logs/errors_v<version>_<HID>.log file. When
      * appending would exceed it, the old file is rotated to
      * "<name>.1" (replacing any previous backup) and a fresh
@@ -137,6 +143,10 @@ uint32_t config_sd_fail_hold_sec(void);
 /* Size cap (bytes) for the /sdcard/logs/errors_v<version>_<HID>.log file (default 65536,
  * used even before config_load()). */
 uint32_t config_error_log_max_bytes(void);
+
+/* Timestamp column selection: "both", "utc", or "local"
+ * (config.timestamp_mode; default "both"). */
+const char *config_timestamp_mode(void);
 
 /* Current value of wait_for_time_sync. */
 bool config_wait_for_time_sync(void);

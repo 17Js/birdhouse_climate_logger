@@ -45,6 +45,7 @@ static void config_set_defaults(void) {
     memset(&s_config, 0, sizeof(s_config));
     snprintf(s_config.firmware_id, sizeof(s_config.firmware_id), "%s", DEFAULT_FIRMWARE_ID);
     snprintf(s_config.timezone, sizeof(s_config.timezone), "%s", DEFAULT_TIMEZONE);
+    snprintf(s_config.timestamp_mode, sizeof(s_config.timestamp_mode), "both");
     s_config.sample_interval_min = DEEP_SLEEP_DURATION_MIN;
     s_config.new_log_on_poweron = true;
     s_config.error_log_max_bytes = 65536;
@@ -151,6 +152,10 @@ uint32_t config_sd_fail_hold_sec(void) {
 
 bool config_debug_console(void) {
     return s_config.debug_console;
+}
+
+const char *config_timestamp_mode(void) {
+    return s_config.timestamp_mode;
 }
 
 bool config_wait_for_time_sync(void) {
@@ -284,6 +289,7 @@ esp_err_t config_save(void) {
             (unsigned int)s_config.awake_hold_sec,
             (unsigned int)s_config.sd_fail_hold_sec,
             s_config.log_level_serial, s_config.log_level_file);
+    fprintf(f, ",\n  \"timestamp_mode\": \"%s\"", s_config.timestamp_mode);
     fprintf(f, ",\n  \"error_log_max_bytes\": %u", (unsigned int)s_config.error_log_max_bytes);
     fprintf(f, ",\n  \"new_log_on_poweron\": %s,\n  \"custom_log_name\": \"%s\",\n  \"active_log_READ_ONLY\": \"%s\",\n  \"debug_console\": %s", s_config.new_log_on_poweron ? "true" : "false", s_config.custom_log_name, s_config.active_log_read_only, s_config.debug_console ? "true" : "false");
     /* active_log_READ_ONLY is firmware-managed: it records the
@@ -369,6 +375,13 @@ esp_err_t config_load(void) {
     char tz[TIMEZONE_MAX_LEN + 1];
     if (json_get_string(buf, "timezone", tz, sizeof(tz))) {
         snprintf(s_config.timezone, sizeof(s_config.timezone), "%s", tz);
+    }
+    char tmode[sizeof(s_config.timestamp_mode)] = "";
+    if (json_get_string(buf, "timestamp_mode", tmode, sizeof(tmode))) {
+        if (strcasecmp(tmode, "both") == 0) snprintf(s_config.timestamp_mode, sizeof(s_config.timestamp_mode), "both");
+        else if (strcasecmp(tmode, "utc") == 0) snprintf(s_config.timestamp_mode, sizeof(s_config.timestamp_mode), "utc");
+        else if (strcasecmp(tmode, "local") == 0) snprintf(s_config.timestamp_mode, sizeof(s_config.timestamp_mode), "local");
+        else ESP_LOGW(TAG, "Invalid timestamp_mode '%s'; keeping '%s'", tmode, s_config.timestamp_mode);
     }
     char alog[ACTIVE_LOG_MAX_LEN + 1];
     /* Current name first, legacy "active_log" as a load-only alias. */

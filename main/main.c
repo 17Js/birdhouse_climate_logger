@@ -189,26 +189,27 @@ void app_main(void)
     }
 
     // 1b. SD-write disable switch: checked as soon as possible,
-    //     BEFORE the load rail is powered. If it is on, no SD
-    //     transfer happens at all this cycle -- no mount, no data
-    //     CSV, no config/identity writes, and no error-log file
-    //     (event_log_init() never runs). The LED (GPIO 8, driven
-    //     directly by the ESP32, not the load rail) stays lit
-    //     through the fixed 5 s hold below, then the device sleeps
-    //     and re-checks the switch on the next wake.
+    //     BEFORE the load rail is powered. While it is high, the
+    //     device parks here with the LED (GPIO 8, driven directly
+    //     by the ESP32, not the load rail) lit -- no load rail, no
+    //     SD mount, no writes of any kind, and no deep sleep. It
+    //     polls the switch and only resumes the normal cycle once
+    //     the switch goes low again, so the card can be removed
+    //     and left out for as long as needed. Trade-off: the chip
+    //     stays awake (and draws current) until the switch is
+    //     released, instead of deep-sleeping between re-checks.
     ESP_LOGI(TAG, "SD-disable switch GPIO %d level = %d (%s)", GPIO_SD_DISABLE_PIN, gpio_get_level(GPIO_SD_DISABLE_PIN), sd_write_disabled() ? "DISABLED" : "enabled");
     if (sd_write_disabled()) {
         status_led_set(true);
-        ESP_LOGI(TAG, "SD writes disabled (GPIO %d high); LED on (GPIO %d readback=%d), skipping load rail / SD card", GPIO_SD_DISABLE_PIN, GPIO_STATUS_LED_PIN, gpio_get_level(GPIO_STATUS_LED_PIN));
+        ESP_LOGI(TAG, "SD writes disabled (GPIO %d high); LED on (GPIO %d readback=%d), parking awake -- no load rail / SD card until GPIO %d goes low",
+                 GPIO_SD_DISABLE_PIN, GPIO_STATUS_LED_PIN, gpio_get_level(GPIO_STATUS_LED_PIN), GPIO_SD_DISABLE_PIN);
         fflush(stdout);
-        /* Config was never loaded in this path, so awake_hold_sec
-         * is still 0 and shutdown_and_sleep() would go straight to
-         * deep sleep -- the LED would flash for <1 s per wake and
-         * be easy to miss. Hold the LED (and the USB port) for a
-         * fixed 5 s so the state is visible and the board can be
-         * flashed while disabled. */
-        vTaskDelay(pdMS_TO_TICKS(5000));
-        shutdown_and_sleep();
+        while (sd_write_disabled()) {
+            vTaskDelay(pdMS_TO_TICKS(100));
+        }
+        status_led_set(false);
+        ESP_LOGI(TAG, "SD-disable switch released (GPIO %d low); resuming normal cycle", GPIO_SD_DISABLE_PIN);
+        fflush(stdout);
     }
 
     // 2. Power On Load Rail

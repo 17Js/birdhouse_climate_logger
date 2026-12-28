@@ -4,6 +4,18 @@ All notable changes to the Birdhouse Climate Logger firmware are
 documented here. Versioning is semantic: MAJOR = breaking change,
 MINOR = new features, PATCH = bug fixes only.
 
+## [1.7.0] — 2026-12-27
+
+- **`timestamp_mode` config option.** `"both"` (default, previous
+  behaviour), `"utc"`, or `"local"` selects which timestamp
+  column(s) the data log carries, saving roughly a third of the
+  file when a single stamp suffices. The first line of each new
+  log file is now a `#` comment recording the basis (and the
+  timezone when local time is involved), the firmware version,
+  and the hardware ID. `tools/analyze.py` skips the comment line
+  and falls back to `timestamp_local` when `timestamp_utc` is
+  absent.
+
 ## [1.6.1] — 2026-12-27
 
 - **Documentation cleanup.** Corrected stale comments (I2C pins,

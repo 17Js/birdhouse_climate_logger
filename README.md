@@ -55,7 +55,7 @@ been written by an LLM.
 | 8 | Status LED (onboard) | Lit while the SD-write disable switch is on. Driven directly by the ESP32, not the load rail. |
 | 9 | *Unused* | Legacy I2C SDA; left high-Z. Do not use for I2C — GPIO 2/8/9 are strapping pins sampled at reset, before firmware runs. |
 
-**Disabling SD writes:** connect GPIO 4 to 3.3 V (a switch or jumper). On the next wake the firmware lights the onboard LED, skips the load rail and the SD card entirely — no data, config, identity, `analyze.py`, or error-log writes — and deep-sleeps for the sample interval, re-checking the switch each wake. This is the safe way to remove or power-cycle the card. Remove the connection and logging resumes on the next wake, no power cycle needed.
+**Disabling SD writes:** connect GPIO 4 to 3.3 V (a switch or jumper). On the next wake the firmware lights the onboard LED and parks awake — load rail off, SD card never mounted, no data, config, identity, `analyze.py`, or error-log writes — and stays parked (LED lit) until GPIO 4 goes low again, then resumes the normal cycle immediately. This is the safe way to remove or power-cycle the card. Trade-off: the chip stays awake and draws current while parked, instead of deep-sleeping between re-checks.
 
 Other hardware facts the firmware relies on:
 
@@ -159,12 +159,19 @@ file (serial still shows them).
 
 ### Log format
 
-A header row, then one row per wake:
+A `#` comment line noting the timestamp basis, then a header row,
+then one row per wake:
 
 ```
+# Birdhouse Climate Logger | timestamps: utc+local (America/New_York / EST5EDT,M3.2.0/2,M11.1.0/2) | firmware v1.7.0 | ESP32C3-10003BDCB594
 timestamp_utc,timestamp_local,sht41_temperature_c,sht41_humidity_rh,bme280_temperature_c,bme280_humidity_rh,bme280_pressure_hpa,battery_voltage,timestamp_fallback
 2026-12-27 06:07:26,2026-12-27 01:07:26,22.74,43.15,22.61,36.43,1004.51,4.51,0
 ```
+
+`timestamp_mode` in `config.json` selects the timestamp column(s):
+`"both"` (default, above), `"utc"` (only `timestamp_utc`), or
+`"local"` (only `timestamp_local`) — the first line then reads
+`timestamps: utc` or `timestamps: local (<timezone> / <POSIX TZ>)`.
 
 | Column | Unit | Notes |
 | :--- | :--- | :--- |
@@ -173,7 +180,7 @@ timestamp_utc,timestamp_local,sht41_temperature_c,sht41_humidity_rh,bme280_tempe
 | `sht41_temperature_c` / `sht41_humidity_rh` | °C / %RH | |
 | `bme280_temperature_c` / `bme280_humidity_rh` / `bme280_pressure_hpa` | °C / %RH / hPa | |
 | `battery_voltage` | V | At the divider input |
-| `timestamp_fallback` | 0 / 1 | `1` when the RTC could not be read and both timestamps are the `1970-01-01 00:00:00` fallback |
+| `timestamp_fallback` | 0 / 1 | `1` when the RTC could not be read and the timestamp(s) are the `1970-01-01 00:00:00` fallback |
 
 All numeric fields use two decimal places. Any failed measurement
 (sensor or battery) is the shared sentinel `-999.00`.
@@ -189,6 +196,7 @@ log. Invalid or missing fields fall back to defaults.
   "firmware_id": "HOMEKITCHEN-01",
   "sample_interval_min": 0.25,
   "timezone": "America/New_York",
+  "timestamp_mode": "both",
   "wait_for_time_sync": false,
   "awake_hold_sec": 5,
   "sd_fail_hold_sec": 10,
@@ -206,6 +214,7 @@ log. Invalid or missing fields fall back to defaults.
 | `firmware_id` | string | `BIRDHOUSE-01` | Card/installation ID. Used in the `_Card_ID_*` file and log filenames. No `/ \ : * ? " < > \|`, control characters, or leading/trailing whitespace; max 31 chars. Changing it starts a new log file on the next wake (one is minted every wake anyway). |
 | `sample_interval_min` | number | `1.0` | Minutes between samples; fractional values allowed (`0.5` = 30 s). Clamped to `0.05`–`1440`. |
 | `timezone` | string | `America/New_York` | IANA-style name from the built-in table (below) or a raw POSIX TZ string. Unknown names fall back to UTC. |
+| `timestamp_mode` | string | `"both"` | Timestamp column(s) in the data log: `"both"` (UTC + local), `"utc"`, or `"local"`. Invalid values keep `"both"`. The first line of each new log file records the choice. |
 | `wait_for_time_sync` | bool | `false` | When `true`, the device blocks at a serial time-set prompt on boot. Cleared automatically after a successful set or a `c` keypress. |
 | `awake_hold_sec` | number | `5` | Seconds to stay awake (USB up) after each cycle before deep sleep — a programming window so flashing doesn't race a sub-second wake. Clamped to `0`–`3600`. |
 | `sd_fail_hold_sec` | number | `10` | Seconds to stay awake (USB up) after the SD card fails to mount (3 attempts, 2 s apart) before deep sleep. This is the fallback flashing window when there is no card to read the config from, so the built-in default of 10 applies even before any config loads. Clamped to `0`–`3600`. |

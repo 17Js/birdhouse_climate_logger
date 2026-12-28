@@ -15,8 +15,10 @@ A copy of this script is also written by the firmware to
 
 Stdlib only -- no numpy/matplotlib needed. Failed measurements are
 the firmware's -999.00 sentinel and are excluded from statistics
-(counted separately under "Data quality"). Timestamps are taken
-from timestamp_utc (the DS3231 is always UTC).
+(counted separately under "Data quality"). Each log's first line
+is a '#' comment noting its timestamp basis ("timestamps: utc",
+"local (...)", or "utc+local (...)"); rows use timestamp_utc when
+present, else timestamp_local as wall-clock time.
 """
 
 import argparse
@@ -89,10 +91,16 @@ def load_rows(paths):
     for path in paths:
         try:
             with open(path, newline="") as f:
-                for lineno, rec in enumerate(csv.DictReader(f), start=2):
+                # Skip the firmware's leading '#' comment line(s) so
+                # DictReader takes the real header as fieldnames.
+                lines = (ln for ln in f if not ln.startswith("#"))
+                for lineno, rec in enumerate(csv.DictReader(lines), start=2):
                     try:
                         row = {"source": path}
-                        row["dt"] = parse_time(rec["timestamp_utc"].strip())
+                        ts = (rec.get("timestamp_utc") or "").strip() or (rec.get("timestamp_local") or "").strip()
+                        if not ts:
+                            raise ValueError("no timestamp_utc or timestamp_local column")
+                        row["dt"] = parse_time(ts)
                         for key, _label, _unit in COLUMNS:
                             raw = (rec.get(key) or "").strip()
                             try:

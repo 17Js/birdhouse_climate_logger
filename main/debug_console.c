@@ -282,6 +282,7 @@ static void cmd_info(void) {
            "firmware_version: %s\n"
            "sample_interval:  %g min\n"
            "timezone:         %s (%s)\n"
+           "timestamp_mode:   %s\n"
            "wait_for_time_sync: %s\n"
            "awake_hold_sec:   %u\n"
            "sd_fail_hold_sec: %u\n"
@@ -297,6 +298,7 @@ static void cmd_info(void) {
            config_hardware_id(), config_firmware_version(),
            cfg != NULL ? cfg->sample_interval_min : 0.0,
            cfg != NULL ? cfg->timezone : "?", config_timezone_posix(),
+           config_timestamp_mode(),
            cfg != NULL && cfg->wait_for_time_sync ? "true" : "false",
            cfg != NULL ? (unsigned int)cfg->awake_hold_sec : 0u,
            cfg != NULL ? (unsigned int)cfg->sd_fail_hold_sec : 10u,

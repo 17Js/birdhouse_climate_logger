@@ -2,6 +2,7 @@
   "firmware_id": "BIRDHOUSE-01",
   "sample_interval_min": 60,
   "timezone": "America/New_York",
+  "timestamp_mode": "both",
   "wait_for_time_sync": false,
   "awake_hold_sec": 5,
   "sd_fail_hold_sec": 10,

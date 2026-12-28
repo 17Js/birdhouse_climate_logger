@@ -39,8 +39,9 @@ esp_err_t power_rail_safe_state(void);
 
 /**
  * @brief True when the SD-write disable switch (GPIO_SD_DISABLE_PIN)
- * is connected to 3.3 V. Checked before the load rail is powered,
- * so a disabled cycle never mounts the card or writes anything.
+ * is connected to 3.3 V. Checked before the load rail is powered;
+ * while high, main.c parks awake (LED lit, no mount/writes) and
+ * polls this until the switch goes low, then resumes the cycle.
  */
 bool sd_write_disabled(void);
 
