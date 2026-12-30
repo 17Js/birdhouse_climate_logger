@@ -431,6 +431,12 @@ To watch the console across sleep/wake cycles, use
 prints while awake, and reopens on the next wake instead of dying
 on the first disconnect.
 
+Prefer `tools/birdhouse.py` as the entry point: it wraps all of
+the above, tees every run (builds, flashes, monitors) to a
+timestamped log in `logs/` and opens that log at start so the run
+can be watched live. Use `--no-open` or `BIRDHOUSE_NO_OPEN=1` to
+keep the editor closed (the log is still written).
+
 ## Versioning
 
 Semantic versioning, single source of truth: `VERSION` in the top-level
@@ -455,6 +461,7 @@ Semantic versioning, single source of truth: `VERSION` in the top-level
 │   ├── sd_card_manager.c/h # SD SPI mount, CSV burst writes
 │   └── power_management.c/h# load-rail GPIO + ADC battery reading
 └── tools/
+    ├── birdhouse.py        # unified front-end: flash/build/monitor/debug/time/analyze/config/ports
     ├── set_time.py         # host script to set the RTC over USB
     ├── debug.py            # host script: interactive SD debug console over USB
     ├── analyze.py          # terminal dashboard for CSV logs (also embedded on-card)

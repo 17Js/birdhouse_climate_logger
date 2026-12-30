@@ -40,6 +40,16 @@ flash unless the user asks.
   images deleted) and monitor captures live in `logs/`;
   `builds/` and `logs/` contents are gitignored, only their
   `.gitkeep` files are tracked.
+- **`tools/birdhouse.py` (uncommitted, tested 2026-12-30):** unified
+  front-end delegating to the existing tools as subprocesses
+  (`flash`, `build [--release]` -> `builds/firmware-<VERSION>.bin`,
+  `monitor` defaulting `--log` to `logs/monitor.log`, `debug`,
+  `time`, `analyze` forwarding all args verbatim, `config
+  validate|example`, `ports`; interactive menu with no args).
+  Serial tools run under the IDF venv Python (`BIRDHOUSE_PYTHON`
+  override). Two bugs found and fixed during testing: argparse
+  `REMAINDER` swallowed leading `analyze` flags, and the menu
+  exited after one subcommand instead of looping back.
 - 1.9.0 feature: `sensor_columns` (`"both"` default / `"sht41"` /
   `"bme280"` / `"fused"`) and `include_deltas` (bool). `"fused"`
   writes one `temperature_c`/`humidity_rh` pair: inverse-variance
@@ -85,6 +95,30 @@ flash unless the user asks.
   `min_battery_voltage` shutoff correctly aborts every cycle with
   no SD writes. Logging happens on battery power, or with
   `min_battery_voltage: 0`.
+
+## Testing visibility protocol (user requirement)
+
+The user does not want to be out of the loop during testing.
+Whenever an agent builds, flashes, monitors, or runs any test:
+
+1. Run through `tools/birdhouse.py` (not bare ninja/`flash.sh`),
+   so the run is teed to `logs/birdhouse-<timestamp>-<command>.log`
+   and that log opens in the default editor at start (build/flash/
+   monitor/debug/time; quick commands are logged but not opened).
+   Do NOT set `BIRDHOUSE_NO_OPEN` / `--no-open` for user-facing
+   test runs -- only for headless regression checks where opening
+   an editor would be pure noise, and say so when doing it.
+2. In the final report, name the log file(s) created so the user
+   can open/re-read them, and quote the key lines (exit code,
+   `Hash of data verified.`, check-in lines) rather than only a
+   summary. If a test unexpectedly flashes (port was up during a
+   `--timeout` probe), say so immediately -- it happened once
+   during the 2026-12-30 visibility work.
+3. Standalone `tools/flash.sh` does the same on its own
+   (`logs/flash-<timestamp>.log`, opened unless
+   `BIRDHOUSE_TEE_ACTIVE`/`BIRDHOUSE_NO_OPEN` is set).
+4. This is in addition to, not instead of, reporting results in
+   chat; the log is the auditable record.
 
 ## Preferences / gotchas
 

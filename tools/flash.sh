@@ -21,8 +21,28 @@
 # sd_fail_hold_sec default of 10 s then applies).
 #
 # Usage: tools/flash.sh [--timeout SECONDS]   (default 180)
+#
+# Visibility: when run standalone, everything is teed to
+# logs/flash-<timestamp>.log and that file is opened at start so
+# the build/flash can be watched live. When birdhouse.py drives
+# this script it sets BIRDHOUSE_TEE_ACTIVE and tees/opens its
+# own log instead; BIRDHOUSE_NO_OPEN=1 suppresses opening.
 set -u
 cd "$(dirname "$0")/.." || exit 1
+
+LOG="logs/flash-$(date +%Y%m%d-%H%M%S).log"
+mkdir -p logs
+export PYTHONUNBUFFERED=1  # esptool/ninja output must not sit
+                           # in a block buffer while piped to tee
+if [ -z "${BIRDHOUSE_TEE_ACTIVE:-}" ]; then
+    exec > >(tee -a "$LOG") 2>&1
+    TEE_PID=$!
+    trap 'wait "$TEE_PID" 2>/dev/null || true' EXIT
+fi
+echo "# flash.sh $(date '+%Y-%m-%dT%H:%M:%S')  args: $*"
+if [ -z "${BIRDHOUSE_TEE_ACTIVE:-}" ] && [ -z "${BIRDHOUSE_NO_OPEN:-}" ] && command -v open >/dev/null 2>&1; then
+    open "$LOG" &
+fi
 
 PY=/Users/adam/.espressif/tools/python/v6.1.1/venv/bin/python
 ESPTOOL=/Users/adam/.espressif/v6.1.1/esp-idf/components/esptool_py/esptool/esptool.py
@@ -83,4 +103,5 @@ while [ "$SECONDS" -lt "$deadline" ]; do
     sleep 0.2
 done
 echo "No successful flash within ${TIMEOUT} s (port seen $attempt time(s))."
+echo "(full output: $LOG)"
 exit 1
