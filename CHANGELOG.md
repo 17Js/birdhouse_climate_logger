@@ -4,6 +4,39 @@ All notable changes to the Birdhouse Climate Logger firmware are
 documented here. Versioning is semantic: MAJOR = breaking change,
 MINOR = new features, PATCH = bug fixes only.
 
+## [2.1.0] — 2026-12-30
+
+- **Simulated deep sleep.** New `simulated_deep_sleep` config key
+  (default false): when true, the shutdown path waits out
+  `sample_interval_min` awake (USB port up) and then software-
+  restarts instead of calling `esp_deep_sleep_start()`, so
+  flashing/monitoring never races the wake window. Power draw
+  is real; debugging aid only. Not honoured before
+  `config.json` loads (no card), where real deep sleep still
+  applies. Surfaced in the debug console `info` output.
+- **Versioned SD firmware files, left in place.** SD updates
+  now accept `firmware-<X.Y.Z>.bin` in the card root without
+  renaming; with several present the highest version wins
+  (numeric compare, so `1.10.0` beats `1.9.0`). The source file
+  is no longer deleted after an install -- its embedded app
+  version is read instead, and an image matching the running
+  firmware is skipped, so a left-behind file is not re-flashed
+  every wake. A legacy `firmware.bin` is used only when no
+  versioned file is present. The embedded version is located by
+  walking the ESP image segments to the `esp_app_desc`
+  (`0xABCD5432`, version at offset 16), verified against real
+  1.10.0/2.0.0 images; a misnamed file cannot trigger a
+  same-version re-flash loop, and a file with no determinable
+  version is skipped rather than installed blindly. The
+  pre-existing install guards and the `esp_ota_end()` CRC check
+  are unchanged: a power cut before
+  `esp_ota_set_boot_partition()` leaves the current partition
+  booting.
+- 2.0.0 hardware verification completed: USB flash, SD downgrade
+  to 1.10.0 (boots, then rolls back as designed -- pre-OTA
+  firmware cannot check in), and a 2.0.0 SD update that booted
+  pending-verify and checked in.
+
 ## [2.0.0] — 2026-12-28
 
 - **SD-card firmware updates with A/B partitions and automatic

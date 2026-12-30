@@ -292,6 +292,7 @@ static void cmd_info(void) {
            "error_log_max_bytes: %u\n"
            "wait_for_time_sync: %s\n"
            "awake_hold_sec:   %u\n"
+           "simulated_deep_sleep: %s\n"
            "sd_fail_hold_sec: %u\n"
            "debug_console:    %s\n"
            "new_log_on_poweron: %s\n"
@@ -315,6 +316,7 @@ static void cmd_info(void) {
            cfg != NULL ? (unsigned int)cfg->error_log_max_bytes : 65536u,
            cfg != NULL && cfg->wait_for_time_sync ? "true" : "false",
            cfg != NULL ? (unsigned int)cfg->awake_hold_sec : 0u,
+           config_simulated_deep_sleep() ? "true" : "false",
            cfg != NULL ? (unsigned int)cfg->sd_fail_hold_sec : 10u,
            cfg != NULL && cfg->debug_console ? "true" : "false",
            cfg != NULL && cfg->new_log_on_poweron ? "true" : "false",

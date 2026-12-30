@@ -15,7 +15,7 @@ Usage (use the ESP-IDF venv Python, which has pyserial):
     ~/.espressif/tools/python/v6.1.1/venv/bin/python tools/monitor.py
     python3 tools/monitor.py --timeout 120   # stop after 120 s
     python3 tools/monitor.py --reset         # reset the chip on connect
-    python3 tools/monitor.py --log monitor.log  # tee output to a file
+    python3 tools/monitor.py --log logs/monitor.log  # tee output to a file
     python3 tools/monitor.py --port /dev/cu.usbmodem101  # fixed port
 """
 

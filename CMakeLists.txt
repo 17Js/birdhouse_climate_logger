@@ -3,4 +3,4 @@
 cmake_minimum_required(VERSION 3.22)
 
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
-project(birdhouse_climate_logger VERSION 2.0.0)
+project(birdhouse_climate_logger VERSION 2.1.0)

@@ -102,7 +102,7 @@ firmware writes a default `config.json` if none exists.
 ├── _MAC_10003BDCB594
 ├── _Card_ID_HOMEKITCHEN-01
 ├── config.json
-├── firmware.bin            optional: pending SD firmware update (see below)
+├── firmware-<X.Y.Z>.bin    optional: pending SD firmware update (see below)
 ├── data/
 │   ├── HOMEKITCHEN-01_v1.4.0_20261227_060726_ESP32C3-10003BDCB594.csv  (one per power-on)
 │   └── analyze.py            on-card copy of tools/analyze.py
@@ -238,7 +238,7 @@ log. Invalid or missing fields fall back to defaults.
 | `include_deltas` | bool | `false` | Append `temperature_delta_c` and `humidity_delta_rh` (SHT41 minus BME280) after the sensor columns, independently of `sensor_columns`. Sentinel `-999.00` when either sensor failed. |
 | `temperature_unit` | string | `"celsius"` | Temperature column unit and suffix: `"celsius"` (`*_temperature_c`) or `"fahrenheit"` (`*_temperature_f`; deltas scale by 9/5, no offset). Fusion is always computed in °C. Invalid values keep the previous setting. |
 | `pressure_unit` | string | `"atm"` | Pressure column unit and suffix: `"hpa"`, `"kpa"`, `"atm"`, or `"pa"` (1 atm = 101325 Pa). Decimals follow the unit: atm 4, hPa/kPa 2, Pa integer. Invalid values keep the previous setting. |
-| `sd_firmware_update` | bool | `true` | Apply `/sdcard/firmware.bin` SD updates (see Building and flashing). `false` disables them; USB flashing is unaffected. |
+| `sd_firmware_update` | bool | `true` | Apply SD firmware updates (see Building and flashing): a `firmware-<X.Y.Z>.bin` in the card root (highest version wins) or a legacy `firmware.bin`. `false` disables them; USB flashing is unaffected. |
 | `min_battery_voltage` | number | `3.5` | Battery shutoff threshold in volts. Below this, the cycle is abandoned without writing anything (checked after mount, before `config.json` is loaded, and again under load before each data write); an unreadable ADC read also blocks writes. `0` disables the check. Clamped to `0`–`4.2`. Sized for the XC6206 (assumed 3.3 V variant; package marking digit `3` + `K`): dropout is low (250 mV typ @ 100 mA for the 3.0 V type), so 3.5 V keeps the output above the ESP32-C3/SD 2.7 V floor even out of regulation. The ~200 mA guaranteed current limit is the tighter constraint -- ESP + SD bursts can exceed it at any input voltage, so measure the 3.3 V rail during writes if logs go missing at high voltage. If your variant is not 3.3 V, re-derive this from its datasheet dropout chart. |
 | `wait_for_time_sync` | bool | `false` | When `true`, the device blocks at a serial time-set prompt on boot. Cleared automatically after a successful set or a `c` keypress. |
 | `awake_hold_sec` | number | `5` | Seconds to stay awake (USB up) after each cycle before deep sleep — a programming window so flashing doesn't race a sub-second wake. Clamped to `0`–`3600`. |
@@ -249,6 +249,7 @@ log. Invalid or missing fields fall back to defaults.
 | `custom_log_name` | string | `""` (blank) | Optional log filename (basename only, e.g. `"birdhouse.csv"`). Blank = auto-generated names. Non-blank overrides everything: every wake appends to this one file. Path separators and FAT-illegal characters make it ignored. |
 | `active_log_READ_ONLY` | string | *(firmware-managed)* | Basename of the current log file. **Read-only** — editing it by hand has no effect. |
 | `debug_console` | bool | `false` | When `true`, after each sample the firmware blocks at an interactive serial debug console (`ls`/`tree`/`cat`/`info`/`config`/`time`) with the SD card still mounted and the load rail on, until `q` is typed. See [Debug console](#debug-console). |
+| `simulated_deep_sleep` | bool | `false` | When `true`, instead of deep-sleeping, the firmware stays awake for `sample_interval_min` and then software-restarts, so the USB port stays up for flashing/monitoring. Debugging aid only (full power draw); not honoured before `config.json` loads (no card). |
 | `error_log_max_bytes` | number | `65536` | Size cap for the `logs/errors_v<version>_<HARDWARE_ID>.log` file. At/above this size, the file is rotated to `<name>.1` (replacing any previous backup) and a fresh log starts. Clamped to `4096`–`1048576`. |
 
 Built-in timezone names: `UTC`, `Etc/UTC`, `America/New_York`,
@@ -403,14 +404,20 @@ default 10 s, then applies).
 ### SD-card firmware updates (A/B, with rollback)
 
 For field use, no USB needed. Copy a built app image to the
-card root as `firmware.bin` (e.g. `cp build/birdhouse_climate_logger.bin
-/sdcard/firmware.bin` while the card is in a reader). On the next
-wake the device flashes it to the inactive OTA partition
-(`ota_0`/`ota_1`, 1700K each), points the bootloader at it, and
-deletes the file. The new firmware must check in by writing a
-data row; if it never does, the bootloader boots the previous
+card root as `firmware-<X.Y.Z>.bin` — no renaming needed (e.g.
+`cp build/birdhouse_climate_logger.bin firmware-2.1.0.bin` while
+the card is in a reader). If several versioned files are
+present, the highest version wins (compared numerically, so
+`1.10.0` beats `1.9.0`). A legacy `firmware.bin` is used only
+when no versioned file is present. On the next wake the device
+flashes the image to the inactive OTA partition (`ota_0`/`ota_1`,
+1700K each), points the bootloader at it, and leaves the source
+file in place. The new firmware must check in by writing a data
+row; if it never does, the bootloader boots the previous
 partition instead of the bad one. The image may be a higher *or*
-lower version than the running one. Updates are skipped while
+lower version than the running one. An image whose embedded
+version matches the running one is skipped, so a left-behind
+file is not re-flashed every wake. Updates are skipped while
 `wait_for_time_sync` or the debug console is active, while a
 previous update is still pending check-in, or when
 `"sd_firmware_update": false` in `config.json` (default true).
@@ -427,7 +434,7 @@ on the first disconnect.
 ## Versioning
 
 Semantic versioning, single source of truth: `VERSION` in the top-level
-`CMakeLists.txt` (currently `2.0.0`), surfaced at runtime via
+`CMakeLists.txt` (currently `2.1.0`), surfaced at runtime via
 `esp_app_desc()`.
 
 - **MAJOR** — breaking change (e.g. log/config format)

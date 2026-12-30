@@ -75,6 +75,14 @@ typedef struct {
      * load rail on, until 'q' is entered; then it shuts down as
      * usual. Debugging aid only: it never sleeps until you quit. */
     bool debug_console;
+    /* When true, shutdown_and_sleep() pretends to deep-sleep:
+     * it waits out sample_interval_min awake (USB port up) and
+     * then software-resets, instead of calling
+     * esp_deep_sleep_start(). For flashing and debugging
+     * without racing the wake window. Default false. Not
+     * honoured before config_load() (e.g. with no card), where
+     * the built-in real deep sleep still applies. */
+    bool simulated_deep_sleep;
     /* Which timestamp column(s) the data log carries: "both"
      * (default) writes timestamp_utc and timestamp_local, "utc"
      * writes only timestamp_utc, "local" writes only
@@ -107,14 +115,19 @@ typedef struct {
      * "atm"). Invalid values keep the previous setting. */
     char temperature_unit[16];
     char pressure_unit[16];
-    /* When true (default), a /sdcard/firmware.bin present at wake
+    /* When true (default), an SD firmware image present at wake
      * is flashed to the inactive OTA partition and booted on the
      * next wake, regardless of whether its version is higher or
-     * lower than the running one. The file is deleted after a
-     * successful install. Never applied while wait_for_time_sync
-     * or debug_console is active, or while a freshly installed
-     * firmware is still pending check-in. Set false to stop SD
-     * updates (USB flashing via tools/flash.sh is unaffected). */
+     * lower than the running one. The source file is left in
+     * place; an image whose embedded version matches the
+     * running one is skipped, so a left-behind file is not
+     * re-flashed. Candidates are `firmware-<X.Y.Z>.bin` files in
+     * the card root (the highest version wins if several are
+     * present), falling back to a legacy `firmware.bin`. Never
+     * applied while wait_for_time_sync or debug_console is
+     * active, or while a freshly installed firmware is still
+     * pending check-in. Set false to stop SD updates (USB
+     * flashing via tools/flash.sh is unaffected). */
     bool sd_firmware_update;
     /* Battery shutoff threshold in volts (config key
      * "min_battery_voltage"). If the measured battery voltage is
@@ -228,7 +241,8 @@ const char *config_temperature_unit(void);
  * (config.pressure_unit; default "atm"). */
 const char *config_pressure_unit(void);
 
-/* Whether /sdcard/firmware.bin SD updates are enabled
+/* Whether SD firmware updates (firmware-<X.Y.Z>.bin /
+ * legacy firmware.bin) are enabled
  * (config.sd_firmware_update; default true). */
 bool config_sd_firmware_update(void);
 
@@ -266,6 +280,10 @@ esp_err_t config_resolve_active_log(const char *utc_timestamp, bool is_power_on,
 /* Whether the interactive serial debug console opens after each
  * sample (config.debug_console). */
 bool config_debug_console(void);
+
+/* Whether shutdown_and_sleep() should simulate deep sleep
+ * (config.simulated_deep_sleep; default false). */
+bool config_simulated_deep_sleep(void);
 
 /* Whether a new log file is minted on power-on (config.new_log_on_poweron). */
 bool config_new_log_on_poweron(void);

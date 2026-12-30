@@ -6,30 +6,40 @@ This file is intentionally terse: it holds only what cannot be
 re-derived from the repo or git history. Do not commit, push, or
 flash unless the user asks.
 
-## Current state (2026-12-28)
+## Current state (2026-12-30)
 
-- **1.9.2 (audit fixes) and 1.10.0 (configurable
-  `temperature_unit` / `pressure_unit`) are committed and
-  pushed; 1.10.0 was flashed and verified on the card
-  (pressure in atm, 0.9750).**
-- **2.0.0 SD-card A/B updates implemented, build-verified,
-  committed and pushed (2026-12-28), but NOT yet flashed or
-  hardware-verified** — the user was away from the machine, so
-  no USB port was available. `partitions.csv`
-  (custom, 4 MB flash, `ota_0` 0x20000 / `ota_1` 0x1d0000,
-  1700K each, `otadata` 0xf000), bootloader rollback enabled
-  via `sdkconfig.defaults` (`sdkconfig` itself is gitignored).
-  `main/ota_manager.c`: `/sdcard/firmware.bin` -> inactive slot
-  after `config_load()`; check-in = successful data write
-  (`ESP_OTA_IMG_PENDING_VERIFY` -> `mark_app_valid_cancel_rollback`).
-  Skips while `wait_for_time_sync` / `debug_console` active or
-  pending verify; `sd_firmware_update` config key (default
-  true). `tools/flash.sh` now writes 4 MB + `ota_data_initial.bin`
-  at 0xf000 + app at 0x20000. First USB flash rewrites the
-  partition table (old factory app at 0x10000 is replaced by
-  `otadata`). Verification still owed: USB-flash 2.0.0, then
-  drop the 1.10.0 bin as `firmware.bin` and watch install +
-  check-in, then drop 2.0.0 back.
+- **1.9.2, 1.10.0 and 2.0.0 are committed, pushed, flashed and
+  hardware-verified.** 2.0.0: USB flash via `tools/flash.sh`
+  (4 MB + `ota_data_initial.bin` at 0xf000 + app at 0x20000,
+  `partitions.csv` with `ota_0` 0x20000 / `ota_1` 0x1d0000,
+  1700K each, bootloader rollback via `sdkconfig.defaults`);
+  SD downgrade to 1.10.0 booted then rolled back as designed
+  (pre-OTA firmware cannot check in); a 2.0.0 SD update booted
+  pending-verify and logged "Check-in: 2.0.0 confirmed valid".
+  `main/ota_manager.c` flashes a candidate after
+  `config_load()`; check-in = successful data write
+  (`ESP_OTA_IMG_PENDING_VERIFY` -> `mark_app_valid_cancel_rollback`);
+  skips while `wait_for_time_sync` / `debug_console` active or
+  pending verify; `sd_firmware_update` config key (default true).
+- **2.1.0 committed, pushed and hardware-verified (2026-12-30):**
+  `simulated_deep_sleep` config key
+  (stay awake `sample_interval_min`, then `esp_restart()`
+  instead of deep sleep) and versioned `firmware-<X.Y.Z>.bin`
+  SD updates (highest version wins, source file left in place,
+  embedded `esp_app_desc` version at segment offset 16 used to
+  skip same-version re-flashes; legacy `firmware.bin` only as
+  fallback). The embedded-version reader was host-tested
+  against the real 1.10.0/2.0.0 images (first attempt used
+  the wrong magic/offset and was caught; a second bug, ~8 KB
+  of scanner buffers on the main task stack, was caught by the
+  first hardware test and moved to static storage). Hardware
+  checks done: versioned-file highest-wins + same-version skip,
+  versioned install + check-in, and simulated-sleep cycles.
+  Housekeeping: the only local firmware image is
+  `builds/firmware-2.1.0.bin` (release asset; older test
+  images deleted) and monitor captures live in `logs/`;
+  `builds/` and `logs/` contents are gitignored, only their
+  `.gitkeep` files are tracked.
 - 1.9.0 feature: `sensor_columns` (`"both"` default / `"sht41"` /
   `"bme280"` / `"fused"`) and `include_deltas` (bool). `"fused"`
   writes one `temperature_c`/`humidity_rh` pair: inverse-variance

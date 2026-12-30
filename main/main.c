@@ -12,6 +12,7 @@
 #include "debug_console.h"
 #include "ota_manager.h"
 #include "esp_sleep.h"
+#include "esp_system.h"
 #include "driver/gpio.h"
 
 static const char *TAG = "MAIN";
@@ -47,6 +48,20 @@ static void __attribute__((__noreturn__)) shutdown_and_sleep(void) {
         minutes = DEEP_SLEEP_DURATION_MIN;
     }
     uint64_t duration_us = (uint64_t)(minutes * 60.0 * 1.0e6 + 0.5);
+    if (config_simulated_deep_sleep()) {
+        /* Simulated deep sleep (config.simulated_deep_sleep): stay
+         * awake for the sample interval with the USB port up, then
+         * software-reset, so flashing/monitoring never races a
+         * wake window. The reset re-runs app_main() as a fresh
+         * cycle (wake_causes == 0, i.e. a power-on), so the
+         * pending-verify check-in still works across the reset.
+         * Power draw is real -- this is a debugging aid only. */
+        ESP_LOGI(TAG, "Lifecycle cycle complete. Simulated deep sleep for %g min (%llu us): staying awake, then software reset",
+                 minutes, (unsigned long long)duration_us);
+        fflush(stdout);
+        vTaskDelay(pdMS_TO_TICKS(duration_us / 1000U));
+        esp_restart(); /* noreturn: re-runs app_main() as a fresh cycle */
+    }
     ESP_LOGI(TAG, "Lifecycle cycle complete. Deep sleep for %g min (%llu us)",
              minutes, (unsigned long long)duration_us);
     fflush(stdout);
