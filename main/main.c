@@ -17,15 +17,8 @@
 
 static const char *TAG = "MAIN";
 
-/* Power down every peripheral, then enter deep sleep for the
- * configured sample interval. All deinits are idempotent and
- * null-guarded, so this is safe from any point in app_main(),
- * including init-failure paths -- a failed wake retries on the
- * next interval instead of leaving the device powered. The rail
- * pins are already high-Z with pull-ups disabled by
- * power_rail_off(), and the default sleep GPIO configuration
- * isolates all pins, so nothing back-feeds the dead load rail.
- * Does not return. */
+/* Power everything down and deep-sleep for the sample interval.
+ * Safe to call from any point in app_main(); does not return. */
 static void __attribute__((__noreturn__)) shutdown_and_sleep(void) {
     sd_card_deinit();
     sensor_mgmt_deinit();
@@ -49,13 +42,9 @@ static void __attribute__((__noreturn__)) shutdown_and_sleep(void) {
     }
     uint64_t duration_us = (uint64_t)(minutes * 60.0 * 1.0e6 + 0.5);
     if (config_simulated_deep_sleep()) {
-        /* Simulated deep sleep (config.simulated_deep_sleep): stay
-         * awake for the sample interval with the USB port up, then
-         * software-reset, so flashing/monitoring never races a
-         * wake window. The reset re-runs app_main() as a fresh
-         * cycle (wake_causes == 0, i.e. a power-on), so the
-         * pending-verify check-in still works across the reset.
-         * Power draw is real -- this is a debugging aid only. */
+        /* Simulated deep sleep: stay awake for the interval, then
+         * restart instead of sleeping. Keeps the USB port up for
+         * flashing and debugging; power draw is real. */
         ESP_LOGI(TAG, "Lifecycle cycle complete. Simulated deep sleep for %g min (%llu us): staying awake, then software reset",
                  minutes, (unsigned long long)duration_us);
         fflush(stdout);
@@ -205,16 +194,10 @@ void app_main(void)
         shutdown_and_sleep();
     }
 
-    // 1b. SD-write disable switch: checked as soon as possible,
-    //     BEFORE the load rail is powered. While it is high, the
-    //     device parks here with the LED (GPIO 8, driven directly
-    //     by the ESP32, not the load rail) lit -- no load rail, no
-    //     SD mount, no writes of any kind, and no deep sleep. It
-    //     polls the switch and only resumes the normal cycle once
-    //     the switch goes low again, so the card can be removed
-    //     and left out for as long as needed. Trade-off: the chip
-    //     stays awake (and draws current) until the switch is
-    //     released, instead of deep-sleeping between re-checks.
+    // 1b. SD-write disable switch, checked before the load rail
+    //     powers on. While high, park awake with the LED lit and
+    //     do nothing else, so the card can be swapped safely.
+    //     (The chip stays awake and draws current until released.)
     ESP_LOGI(TAG, "SD-disable switch GPIO %d level = %d (%s)", GPIO_SD_DISABLE_PIN, gpio_get_level(GPIO_SD_DISABLE_PIN), sd_write_disabled() ? "DISABLED" : "enabled");
     if (sd_write_disabled()) {
         status_led_set(true);

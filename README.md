@@ -1,29 +1,48 @@
 # Birdhouse Climate Logger
 
-A low-power environmental logger for an **ESP32-C3 (Super Mini)**. It wakes
-from deep sleep, powers a MOSFET-gated sensor/SD-card rail, takes a burst of
-readings, appends one row to a CSV on a microSD card, and sleeps again.
+A low-power environmental logger for an **ESP32-C3 (Super Mini)**. It
+wakes from deep sleep, switches on the sensor and SD-card power rail,
+takes one reading, appends a row to a CSV file on a microSD card, and
+goes back to sleep.
 
-If you can't already tell, this codebase has been 99% AI generated.
-I'm pretty sure this is the only line of text here that _hasn't_
-been written by an LLM.
+The code was written with AI assistance (see
+[CREDITS.md](CREDITS.md)); the hardware, wiring, and testing were
+done by the author. It's an early-stage project: it runs on real
+hardware, but the on-card file format may still change.
 
-> **AI disclosure:** This project was developed with AI assistance
-> (LM Studio Bionic, primarily `meta/muse-glimmer-1.5`, also
-> Qwen3.8, Qwen3 Coder, and Gemma 4 — see
-> [CREDITS.md](CREDITS.md) for details). Hardware design, wiring,
-> and verification were done by the human author.
->
-> **Status: pre-pre-alpha.** Hardware-verified for a single sample cycle
-> (SHT41, BME280, DS3231, SD card), but the project is still being
-> developed and the on-card format may change without notice. There is
-> only one SD card in use during development; expect it to be reformatted.
+## Quick start
+
+You need ESP-IDF v6.1.1 and an SD card formatted as FAT.
+
+1. Build and flash with the front-end tool:
+
+   ```sh
+   python3 tools/birdhouse.py flash
+   ```
+
+   It builds, then waits for the board to wake and flashes it.
+   A build/flash log opens in your editor so you can watch it.
+   If the port never appears, the board is probably asleep —
+   see [Troubleshooting](#troubleshooting).
+2. Put a `config.json` on the card (copy
+   `tools/config.example.json` if you don't have one). The first
+   boot writes a default if there isn't one.
+3. Set the clock once, with `python3 tools/birdhouse.py time`
+   (see [Setting the time](#setting-the-time)).
+4. Read the data with `python3 tools/birdhouse.py analyze /path/to/data/`.
+
+Everything else in this README is the detail behind those steps.
 
 ## Features
 
-- **Sensors (I2C, kept separate — never merged):**
+- **Two sensors on I2C, logged separately:**
   - SHT41 — temperature + relative humidity (address `0x44`)
-  - BME280 — temperature, humidity, and pressure (probes `0x76`, then `0x77`; chip ID `0x60`)
+  - BME280 — temperature, humidity, and pressure (address `0x76` or `0x77`; chip ID `0x60`)
+
+  The sensors are kept separate in the log because they may be
+  placed in different spots. A single combined reading is
+  available with `"sensor_columns": "fused"` (see
+  [Configuration](#configuration)).
 - **DS3231 RTC** — the real-time clock always stores **UTC**. Local time
   (with daylight-saving rules) is derived at capture time from the
   configured timezone, and both UTC and local timestamps are logged.
@@ -98,16 +117,16 @@ firmware writes a default `config.json` if none exists.
 
 ```
 /sdcard/
-├── _Firmware_v1.4.0          extensionless identity files (see below)
+├── _Firmware_v2.1.0          extensionless identity files (see below)
 ├── _MAC_10003BDCB594
-├── _Card_ID_HOMEKITCHEN-01
+├── _Card_ID_BIRDHOUSE-01
 ├── config.json
 ├── firmware-<X.Y.Z>.bin    optional: pending SD firmware update (see below)
 ├── data/
-│   ├── HOMEKITCHEN-01_v1.4.0_20261227_060726_ESP32C3-10003BDCB594.csv  (one per power-on)
+│   ├── BIRDHOUSE-01_v2.1.0_20261227_060726_ESP32C3-10003BDCB594.csv  (one per power-on)
 │   └── analyze.py            on-card copy of tools/analyze.py
 └── logs/
-    └── errors_v1.5.0_ESP32C3-10003BDCB594.log  error/warning log (created on first error)
+    └── errors_v2.1.0_ESP32C3-10003BDCB594.log  error/warning log (created on first error)
 ```
 
 ### Identity files (SD root)
@@ -118,7 +137,7 @@ Written only when missing or changed, so they don't wear the card:
 | :--- | :--- |
 | `_Firmware_v<X.Y.Z>` | The firmware version (from the top-level `CMakeLists.txt`) |
 | `_MAC_<12 hex digits>` | The chip's MAC address. **Previous** `_MAC_*` files are preserved, as a record of every device that has used the card. |
-| `_Card_ID_<firmware_id>` | The `firmware_id` from `config.json` |
+| `_Card_ID_<firmware_id>` | The `firmware_id` from `config.json` (default `BIRDHOUSE-01`) |
 
 Stale `_`-prefixed files from a previous firmware ID or
 version are deleted, except preserved `_MAC_*` files. The leading `_`
@@ -164,7 +183,7 @@ A `#` comment line noting the timestamp basis, then a header row,
 then one row per wake:
 
 ```
-# Birdhouse Climate Logger | timestamps: utc+local (America/New_York / EST5EDT,M3.2.0/2,M11.1.0/2) | firmware v1.7.0 | ESP32C3-10003BDCB594
+# Birdhouse Climate Logger | timestamps: utc+local (America/New_York / EST5EDT,M3.2.0/2,M11.1.0/2) | firmware v2.1.0 | ESP32C3-10003BDCB594
 timestamp_utc,timestamp_local,sht41_temperature_c,sht41_humidity_rh,bme280_temperature_c,bme280_humidity_rh,bme280_pressure_atm,battery_voltage,timestamp_fallback
 2026-12-27 06:07:26,2026-12-27 01:07:26,22.74,43.15,22.61,36.43,0.9915,4.51,0
 ```
@@ -182,7 +201,7 @@ weighted by datasheet typical accuracy, plus
 carries `temperature_delta_c` and `humidity_delta_rh`
 (SHT41 − BME280). The first line of each new log file records the
 sensor choice (`sensors: ...`), so files written under different
-settings stay self-describing. Changing `sensor_columns` or
+settings stay labelled. Changing `sensor_columns` or
 `include_deltas` only affects files minted after the change;
 appending to an existing file keeps its original header.
 
@@ -206,7 +225,7 @@ log. Invalid or missing fields fall back to defaults.
 
 ```json
 {
-  "firmware_id": "HOMEKITCHEN-01",
+  "firmware_id": "BIRDHOUSE-01",
   "sample_interval_min": 0.25,
   "timezone": "America/New_York",
   "timestamp_mode": "both",
@@ -223,8 +242,10 @@ log. Invalid or missing fields fall back to defaults.
   "log_level_file": "warn",
   "new_log_on_poweron": true,
   "custom_log_name": "",
-  "active_log_READ_ONLY": "HOMEKITCHEN-01_v1.4.0_20261227_060726_ESP32C3-10003BDCB594.csv",
-  "debug_console": false
+  "active_log_READ_ONLY": "BIRDHOUSE-01_v2.1.0_20261227_060726_ESP32C3-10003BDCB594.csv",
+  "debug_console": false,
+  "simulated_deep_sleep": false,
+  "error_log_max_bytes": 65536
 }
 ```
 
@@ -275,12 +296,12 @@ and confined to `/sdcard` (relative paths are relative to `/sdcard`).
 ```
 debug> tree
 /sdcard
-  - _Card_ID_HOMEKITCHEN-01
-  - _Firmware_v1.4.0
+  - _Card_ID_BIRDHOUSE-01
+  - _Firmware_v2.1.0
   - _MAC_10003BDCB594
   - config.json
   d data
-    - HOMEKITCHEN-01_v1.4.0_20261227_060726_ESP32C3-10003BDCB594.csv
+    - BIRDHOUSE-01_v2.1.0_20261227_060726_ESP32C3-10003BDCB594.csv
     - analyze.py
   d logs
     - errors_v<version>_<HARDWARE_ID>.log
@@ -325,8 +346,8 @@ first, then run the script.
 
 `tools/analyze.py` renders a terminal dashboard for the CSV logs
 (stdlib only -- no numpy/matplotlib): summary statistics per metric,
-a per-row SHT41-vs-BME280 comparison (kept separate, since the two
-sensors go to different locations), data-quality counts (failed
+a per-row SHT41-vs-BME280 comparison (the sensors may be in
+different places, so they're compared rather than averaged away), data-quality counts (failed
 `-999.00` reads, fallback timestamps, interval gaps), a sparkline
 chart, hourly averages, and recent rows. It accepts one file or a
 folder of `*.csv`, with `--from`/`--to` UTC filters, `--chart`,
@@ -451,15 +472,20 @@ Semantic versioning, single source of truth: `VERSION` in the top-level
 
 ```
 ├── CMakeLists.txt          # project + VERSION (firmware version)
-├── sdkconfig.defaults      # USB Serial/JTAG as primary console
+├── partitions.csv          # A/B OTA partitions (ota_0 / ota_1)
+├── sdkconfig.defaults      # USB Serial/JTAG as primary console, 4 MB flash, rollback
 ├── main/
-│   ├── main.c              # lifecycle: rail -> SD/config -> RTC -> prompt -> sensors -> log -> deep sleep
+│   ├── main.c              # wake cycle: rail -> SD/config -> RTC -> sensors -> log -> sleep
 │   ├── hardware_config.h   # pin map, divider, timing constants
 │   ├── config_manager.c/h  # config.json load/save, identity files, timezone table, log naming
 │   ├── rtc_manager.c/h     # DS3231 driver (owns the I2C bus)
 │   ├── sensor_manager.c/h  # SHT41 + BME280 drivers
 │   ├── sd_card_manager.c/h # SD SPI mount, CSV burst writes
-│   └── power_management.c/h# load-rail GPIO + ADC battery reading
+│   ├── power_management.c/h# load-rail GPIO + ADC battery reading
+│   ├── ota_manager.c/h     # SD-card firmware updates, check-in and rollback
+│   ├── event_log.c/h       # on-card error/warning log
+│   └── debug_console.c/h   # serial debug console over USB
+├── builds/                 # release images (firmware-<VERSION>.bin), gitignored except .gitkeep
 └── tools/
     ├── birdhouse.py        # unified front-end: flash/build/monitor/debug/time/analyze/config/ports
     ├── set_time.py         # host script to set the RTC over USB
@@ -487,8 +513,8 @@ Semantic versioning, single source of truth: `VERSION` in the top-level
 - **Can't flash** — the board is probably deep-asleep. Set
   `awake_hold_sec` on the card, then poll for the USB port and use
   direct `esptool` (see above).
-- **SHT41 first attempt fails, second succeeds** — known behaviour;
-  the driver retries up to 3 times. Not an error to worry about.
+- **SHT41 first attempt fails, second succeeds** — this happens
+  sometimes; the driver retries up to 3 times, so it's harmless.
 
 ## Notes on the hardware quirks
 

@@ -56,16 +56,10 @@
 #define LOAD_RAIL_STABILIZATION_MS  100
 #define DEEP_SLEEP_DURATION_MIN    1.0f // Default sample interval in minutes (fallback if config.json is missing/invalid)
 
-/* Serial time-set prompt: after RTC init, before data capture, the
- * device shows the current UTC/local time and waits -- with no
- * timeout -- for one of: 't YYYY-MM-DD HH:MM:SS' (interpreted as
- * LOCAL time in the config timezone, stored in the RTC as UTC),
- * 'q' to bypass this boot only (wait_for_time_sync stays true), or
- * 'c' to clear wait_for_time_sync without setting the time. Bad
- * input re-prompts instead of giving up. The prompt only blocks
- * when config.json has "wait_for_time_sync": true, so it is safe
- * to keep enabled with real deep sleep. The flag is cleared only
- * by a timestamp set or by 'c'. Set to 0 to disable entirely. */
+/* Serial time-set prompt: with wait_for_time_sync set, show the
+ * current time and wait for 't <local time>', 'q' to skip this
+ * boot, or 'c' to clear the flag. Times are entered as local
+ * time and stored in the RTC as UTC. Set to 0 to disable. */
 #define SERIAL_TIME_PROMPT_ENABLED 1
 
 #endif // HARDWARE_CONFIG_H
