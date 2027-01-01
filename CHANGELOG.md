@@ -4,7 +4,7 @@ All notable changes to the Birdhouse Climate Logger firmware are
 documented here. Versioning is semantic: MAJOR = breaking change,
 MINOR = new features, PATCH = bug fixes only.
 
-## Unreleased
+## [2.2.0] — 2027-01-01
 
 - **Humidity averaging, manual offsets, and one-shot calibration.**
   New `humidity_averaging_enabled` / `humidity_average_samples`
