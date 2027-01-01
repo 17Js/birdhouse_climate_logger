@@ -1,27 +1,43 @@
+// Birdhouse Climate Logger configuration -- edit the values below.
+// // and /* */ comments are ignored by the firmware.
+// A missing or bad value falls back to its default.
 {
+  // Identity and sampling
   "firmware_id": "BIRDHOUSE-01",
-  "sample_interval_min": 60,
+  "sample_interval_min": 60,  // minutes between samples (fractional ok)
   "timezone": "America/New_York",
+
+  // Display: which timestamps and sensor columns go in the CSV log.
   "timestamp_mode": "both",
   "sensor_columns": "both",
   "include_deltas": false,
+
+  // Humidity: averaging, manual offsets, and one-shot calibration.
+  // Set calibrate_humidity true only with both sensors side by side;
+  // it clears itself after one wake.
   "humidity_averaging_enabled": false,
   "humidity_average_samples": 3,
   "sht41_humidity_offset_rh": 0,
   "bme280_humidity_offset_rh": 0,
   "calibrate_humidity": false,
+
+  // Logged units (converted at CSV write time only).
   "temperature_unit": "celsius",
   "pressure_unit": "atm",
   "sd_firmware_update": true,
+
+  // Battery shutoff: skip the cycle below this voltage; 0 disables.
   "min_battery_voltage": 3.5,
   "wait_for_time_sync": false,
   "awake_hold_sec": 5,
   "sd_fail_hold_sec": 10,
   "log_level_serial": "info",
   "log_level_file": "warn",
+
+  // Log files and the serial debug console.
   "new_log_on_poweron": true,
   "custom_log_name": "",
-  "active_log_READ_ONLY": "",
+  "active_log_READ_ONLY": "",  // firmware-managed; editing has no effect
   "debug_console": false,
   "simulated_deep_sleep": false,
   "error_log_max_bytes": 65536

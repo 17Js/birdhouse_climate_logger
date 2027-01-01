@@ -305,11 +305,41 @@ def _config_schema():
     }
 
 
+def _strip_json_comments(text):
+    """Remove // and /* */ comments outside string literals, so
+    commented config files validate the same way the firmware
+    parses them. Unterminated block comments swallow the rest."""
+    out, i, in_str = [], 0, False
+    while i < len(text):
+        c = text[i]
+        if in_str:
+            out.append(c)
+            if c == "\\" and i + 1 < len(text):
+                out.append(text[i + 1]); i += 2; continue
+            if c == '"':
+                in_str = False
+            i += 1; continue
+        if c == '"':
+            in_str = True; out.append(c); i += 1; continue
+        if text.startswith("//", i):
+            while i < len(text) and text[i] != "\n":
+                out.append(" "); i += 1
+            continue
+        if text.startswith("/*", i):
+            i += 2
+            while i < len(text) and not text.startswith("*/", i):
+                out.append("\n" if text[i] == "\n" else " "); i += 1
+            i = min(i + 2, len(text))
+            continue
+        out.append(c); i += 1
+    return "".join(out)
+
+
 def cmd_config_validate(args):
     path = args.path or os.path.join(ROOT, "config.json")
     try:
         with open(path) as f:
-            cfg = json.load(f)
+            cfg = json.loads(_strip_json_comments(f.read()))
     except FileNotFoundError:
         print(f"not found: {path} (use 'birdhouse config example <dest>' to start one)")
         return 1

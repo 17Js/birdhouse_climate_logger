@@ -4,6 +4,14 @@ All notable changes to the Birdhouse Climate Logger firmware are
 documented here. Versioning is semantic: MAJOR = breaking change,
 MINOR = new features, PATCH = bug fixes only.
 
+## [2.3.0] — 2027-01-01
+
+- **Comments in `config.json`.** `//` line comments and
+  `/* ... */` block comments are now ignored by the firmware
+  (and by `birdhouse config validate`), and files the firmware
+  regenerates carry explanatory comments. `tools/config.example.json`
+  is commented throughout.
+
 ## [2.2.1] — 2027-01-01
 
 - **Fix: intermittent main-task stack overflow.** Wakes sometimes

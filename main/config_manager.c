@@ -288,6 +288,53 @@ static char *read_text_file(const char *path) {
     return buf;
 }
 
+/* Copy `in` with // line comments and block comments
+ * removed (outside string literals, so a value like "a//b" is
+ * untouched). Comment characters become spaces, except newlines
+ * are kept, so tokens can never be joined across a comment.
+ * An unterminated block comment swallows the rest of the file.
+ * Returns NULL only on allocation failure. */
+static char *json_strip_comments(const char *in) {
+    char *out = malloc(strlen(in) + 1);
+    if (out == NULL) return NULL;
+    size_t w = 0;
+    bool in_string = false;
+    for (size_t r = 0; in[r] != '\0'; r++) {
+        if (in_string) {
+            out[w++] = in[r];
+            if (in[r] == '\\' && in[r + 1] != '\0') out[w++] = in[++r];
+            else if (in[r] == '"') in_string = false;
+            continue;
+        }
+        if (in[r] == '"') { in_string = true; out[w++] = in[r]; continue; }
+        if (in[r] == '/' && in[r + 1] == '/') {
+            while (in[r] != '\0' && in[r] != '\n') { out[w++] = ' '; r++; }
+            continue; /* newline copied by the next iteration */
+        }
+        if (in[r] == '/' && in[r + 1] == '*') {
+            r += 2;
+            while (in[r] != '\0' && !(in[r] == '*' && in[r + 1] == '/')) {
+                out[w++] = in[r] == '\n' ? '\n' : ' ';
+                r++;
+            }
+            if (in[r] == '\0') break; /* unterminated: drop the rest */
+            r++; /* leave r on '/', loop increment moves past it */
+            continue;
+        }
+        out[w++] = in[r];
+    }
+    out[w] = '\0';
+    return out;
+}
+
+static char *read_config_text(void) {
+    char *raw = read_text_file(CONFIG_PATH);
+    if (raw == NULL) return NULL;
+    char *stripped = json_strip_comments(raw);
+    free(raw);
+    return stripped;
+}
+
 double config_sample_interval_min(void) {
     return s_config.sample_interval_min;
 }
@@ -304,7 +351,7 @@ float config_peek_min_battery_voltage(void) {
      * written, no side effects);
      * falls back to the 3.5 V default when the card/file/key is
      * missing or invalid. */
-    char *buf = read_text_file(CONFIG_PATH);
+    char *buf = read_config_text();
     if (buf == NULL) return 3.5f;
     double v = 0;
     bool ok = json_get_number(buf, "min_battery_voltage", &v) && v >= 0 && v <= 4.2;
@@ -509,25 +556,31 @@ esp_err_t config_save(void) {
         ESP_LOGE(TAG, "Failed to open %s for writing", tmp_path);
         return ESP_FAIL;
     }
+    fprintf(f, "// Birdhouse Climate Logger configuration.\n// Edit the values below; // and /* */ comments are ignored.\n// A missing or bad value falls back to its default.\n");
     fprintf(f, "{\n  \"firmware_id\": \"%s\",\n  \"sample_interval_min\": %g,\n  \"timezone\": \"%s\",\n  \"wait_for_time_sync\": %s,\n  \"awake_hold_sec\": %u,\n  \"sd_fail_hold_sec\": %u,\n  \"log_level_serial\": \"%s\",\n  \"log_level_file\": \"%s\"", 
             s_config.firmware_id, s_config.sample_interval_min,
             s_config.timezone, s_config.wait_for_time_sync ? "true" : "false",
             (unsigned int)s_config.awake_hold_sec,
             (unsigned int)s_config.sd_fail_hold_sec,
             s_config.log_level_serial, s_config.log_level_file);
-    fprintf(f, ",\n  \"timestamp_mode\": \"%s\"", s_config.timestamp_mode);
+    fprintf(f, ",\n// Display: which timestamps and sensor columns go in the CSV log.");
+    fprintf(f, "\n  \"timestamp_mode\": \"%s\"", s_config.timestamp_mode);
     fprintf(f, ",\n  \"sensor_columns\": \"%s\"", s_config.sensor_columns);
     fprintf(f, ",\n  \"include_deltas\": %s", s_config.include_deltas ? "true" : "false");
-    fprintf(f, ",\n  \"humidity_averaging_enabled\": %s,\n  \"humidity_average_samples\": %u,\n  \"sht41_humidity_offset_rh\": %g,\n  \"bme280_humidity_offset_rh\": %g,\n  \"calibrate_humidity\": %s",
+    fprintf(f, ",\n// Humidity: averaging, manual offsets, and one-shot calibration.\n// Set calibrate_humidity true only with both sensors side by side; it clears itself after one wake.");
+    fprintf(f, "\n  \"humidity_averaging_enabled\": %s,\n  \"humidity_average_samples\": %u,\n  \"sht41_humidity_offset_rh\": %g,\n  \"bme280_humidity_offset_rh\": %g,\n  \"calibrate_humidity\": %s",
             s_config.humidity_averaging_enabled ? "true" : "false",
             (unsigned int)s_config.humidity_average_samples,
             (double)s_config.sht41_humidity_offset_rh,
             (double)s_config.bme280_humidity_offset_rh,
             s_config.calibrate_humidity ? "true" : "false");
-    fprintf(f, ",\n  \"temperature_unit\": \"%s\",\n  \"pressure_unit\": \"%s\",\n  \"sd_firmware_update\": %s", s_config.temperature_unit, s_config.pressure_unit, s_config.sd_firmware_update ? "true" : "false");
-    fprintf(f, ",\n  \"min_battery_voltage\": %g", (double)s_config.min_battery_voltage);
+    fprintf(f, ",\n// Logged units (converted at CSV write time only).");
+    fprintf(f, "\n  \"temperature_unit\": \"%s\",\n  \"pressure_unit\": \"%s\",\n  \"sd_firmware_update\": %s", s_config.temperature_unit, s_config.pressure_unit, s_config.sd_firmware_update ? "true" : "false");
+    fprintf(f, ",\n// Battery shutoff: skip the cycle below this voltage; 0 disables.");
+    fprintf(f, "\n  \"min_battery_voltage\": %g", (double)s_config.min_battery_voltage);
     fprintf(f, ",\n  \"error_log_max_bytes\": %u", (unsigned int)s_config.error_log_max_bytes);
-    fprintf(f, ",\n  \"new_log_on_poweron\": %s,\n  \"custom_log_name\": \"%s\",\n  \"active_log_READ_ONLY\": \"%s\",\n  \"debug_console\": %s,\n  \"simulated_deep_sleep\": %s", s_config.new_log_on_poweron ? "true" : "false", s_config.custom_log_name, s_config.active_log_read_only, s_config.debug_console ? "true" : "false", s_config.simulated_deep_sleep ? "true" : "false");
+    fprintf(f, ",\n// Log files and the serial debug console.");
+    fprintf(f, "\n  \"new_log_on_poweron\": %s,\n  \"custom_log_name\": \"%s\",\n  \"active_log_READ_ONLY\": \"%s\",\n  \"debug_console\": %s,\n  \"simulated_deep_sleep\": %s", s_config.new_log_on_poweron ? "true" : "false", s_config.custom_log_name, s_config.active_log_read_only, s_config.debug_console ? "true" : "false", s_config.simulated_deep_sleep ? "true" : "false");
     /* active_log_READ_ONLY is firmware-managed: it records the
      * current log file, but editing it by hand has no effect --
      * files are minted/reused per new_log_on_poweron and
@@ -574,7 +627,7 @@ esp_err_t config_record_humidity_calibration(float sht41_delta_rh, float bme280_
 esp_err_t config_load(void) {
     config_set_defaults();
 
-    char *buf = read_text_file(CONFIG_PATH);
+    char *buf = read_config_text();
     if (buf == NULL) {
         ESP_LOGW(TAG, "%s not found; writing defaults", CONFIG_PATH);
         esp_err_t ret = config_save();
