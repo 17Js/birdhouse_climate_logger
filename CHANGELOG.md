@@ -4,6 +4,20 @@ All notable changes to the Birdhouse Climate Logger firmware are
 documented here. Versioning is semantic: MAJOR = breaking change,
 MINOR = new features, PATCH = bug fixes only.
 
+## Unreleased
+
+- **Humidity averaging, manual offsets, and one-shot calibration.**
+  New `humidity_averaging_enabled` / `humidity_average_samples`
+  (default off / 3) average each sensor's humidity independently;
+  `sht41_humidity_offset_rh` / `bme280_humidity_offset_rh`
+  (default 0, ±20 %RH) add a per-sensor offset before fusion and
+  deltas. New `calibrate_humidity` (default false) is one-shot:
+  set it only with both sensors side by side, and the next wake
+  folds each sensor's error against the inverse-variance fused
+  humidity into its saved offset, then clears the flag, so it
+  does not recalibrate once the sensors are apart. Surfaced in
+  the debug console `info` output.
+
 ## [2.1.0] — 2026-12-30
 
 - **Simulated deep sleep.** New `simulated_deep_sleep` config key

@@ -58,6 +58,30 @@ typedef struct {
     char sensor_columns[16];
     /* Append SHT41-minus-BME280 delta columns (default false). */
     bool include_deltas;
+    /* Humidity calibration: take humidity_average_samples
+     * readings per sensor per wake and average them (default
+     * off, i.e. one reading, as before). Temperature and
+     * pressure still come from a single reading. */
+    bool humidity_averaging_enabled;
+    /* Samples to average when humidity_averaging_enabled is on
+     * (default 3, clamped to 1..10). */
+    uint32_t humidity_average_samples;
+    /* Manual humidity offsets in %RH, added to each sensor's
+     * reading (default 0, clamped to -20..20). Applied before
+     * fusion and deltas, so those use the calibrated values;
+     * the result is clamped to 0..100. */
+    float sht41_humidity_offset_rh;
+    float bme280_humidity_offset_rh;
+    /* One-shot humidity calibration (default false). Set it
+     * to true only when both sensors are temporarily in the
+     * same air: the next wake samples each sensor
+     * independently (at least 3 times), folds each sensor's
+     * error against the inverse-variance fused humidity into
+     * its manual offset, saves config.json, and clears this
+     * flag -- so calibration never runs again until it is
+     * set again. Leave it false in normal use, especially
+     * when the sensors are in different places. */
+    bool calibrate_humidity;
     /* Logged units (celsius/fahrenheit; hpa/kpa/atm/pa). Values
      * are stored in deg C and Pa and converted only when writing
      * a CSV row; the unit is also part of the column name. */
@@ -142,6 +166,30 @@ const char *config_sensor_columns(void);
 /* Whether to append SHT41-minus-BME280 delta columns
  * (config.include_deltas; default false). */
 bool config_include_deltas(void);
+
+/* Whether humidity readings are averaged over several samples
+ * (config.humidity_averaging_enabled; default false). */
+bool config_humidity_averaging_enabled(void);
+
+/* Samples averaged per sensor when averaging is on
+ * (config.humidity_average_samples; default 3). */
+uint32_t config_humidity_average_samples(void);
+
+/* Manual humidity offsets in %RH (defaults 0). */
+float config_sht41_humidity_offset_rh(void);
+float config_bme280_humidity_offset_rh(void);
+
+/* Whether one-shot humidity calibration is pending
+ * (config.calibrate_humidity; default false). */
+bool config_calibrate_humidity(void);
+
+/* Record a one-shot humidity calibration: fold each sensor's
+ * correction (%RH, relative to the fused reference) into its
+ * manual offset, clear calibrate_humidity, and save the
+ * config. On save failure the in-memory config is restored
+ * and the error is returned, so the calibration retries on
+ * a later wake. */
+esp_err_t config_record_humidity_calibration(float sht41_delta_rh, float bme280_delta_rh);
 
 /* Logged temperature unit: "celsius" (default) or "fahrenheit"
  * (config.temperature_unit). */

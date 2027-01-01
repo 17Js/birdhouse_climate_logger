@@ -231,6 +231,11 @@ log. Invalid or missing fields fall back to defaults.
   "timestamp_mode": "both",
   "sensor_columns": "both",
   "include_deltas": false,
+  "humidity_averaging_enabled": false,
+  "humidity_average_samples": 3,
+  "sht41_humidity_offset_rh": 0,
+  "bme280_humidity_offset_rh": 0,
+  "calibrate_humidity": false,
   "temperature_unit": "celsius",
   "pressure_unit": "atm",
   "sd_firmware_update": true,
@@ -256,6 +261,10 @@ log. Invalid or missing fields fall back to defaults.
 | `timezone` | string | `America/New_York` | IANA-style name from the built-in table (below) or a raw POSIX TZ string. Unknown names fall back to UTC. |
 | `timestamp_mode` | string | `"both"` | Timestamp column(s) in the data log: `"both"` (UTC + local), `"utc"`, or `"local"`. Invalid values keep `"both"`. The first line of each new log file records the choice. |
 | `sensor_columns` | string | `"both"` | Which temperature/humidity columns the data log carries: `"both"` (SHT41 and BME280 columns as-is), `"sht41"` or `"bme280"` (only that sensor), or `"fused"` (one `temperature_c` / `humidity_rh` pair — the inverse-variance weighted mean of the two sensors, using each sensor's datasheet typical accuracy as its 1-σ uncertainty: SHT41 ±0.2 °C / ±1.8 %RH, BME280 ±0.5 °C / ±3 %RH). Pressure is BME280-only: written for `"both"`/`"bme280"`/`"fused"`, omitted for `"sht41"`. Invalid values keep `"both"`. Fusion assumes both sensors see the same air; if they are stationed apart, the fused value is a weighted average of two places, not the truth at either one. If only one sensor reads OK the fused value is that sensor's; if both fail, `-999.00`. |
+| `humidity_averaging_enabled` | bool | `false` | Average each sensor's humidity over `humidity_average_samples` independent readings per wake. Temperature and pressure still come from a single reading; failed readings are excluded from the average. |
+| `humidity_average_samples` | number | `3` | Readings per sensor when `humidity_averaging_enabled` is true (clamped to 1–10). Also the minimum burst for a `calibrate_humidity` wake. |
+| `sht41_humidity_offset_rh` / `bme280_humidity_offset_rh` | number | `0` | Manual humidity offset in %RH added to that sensor's reading (clamped to −20..20, result clamped to 0–100). Applied before the fused and delta columns. A `calibrate_humidity` wake folds learned corrections into these values. |
+| `calibrate_humidity` | bool | `false` | One-shot calibration. Set it to `true` only while both sensors are right next to each other: the next wake samples each sensor independently, compares it with the inverse-variance fused humidity (weighted by each sensor's datasheet error, SHT41 ±1.8 %RH, BME280 ±3 %RH), saves the corrections into the two offset keys above, and clears this flag. Leave it `false` once the sensors are apart — it never recalibrates on its own. If either sensor fails to read, the flag stays on and it retries next wake. |
 | `include_deltas` | bool | `false` | Append `temperature_delta_c` and `humidity_delta_rh` (SHT41 minus BME280) after the sensor columns, independently of `sensor_columns`. Sentinel `-999.00` when either sensor failed. |
 | `temperature_unit` | string | `"celsius"` | Temperature column unit and suffix: `"celsius"` (`*_temperature_c`) or `"fahrenheit"` (`*_temperature_f`; deltas scale by 9/5, no offset). Fusion is always computed in °C. Invalid values keep the previous setting. |
 | `pressure_unit` | string | `"atm"` | Pressure column unit and suffix: `"hpa"`, `"kpa"`, `"atm"`, or `"pa"` (1 atm = 101325 Pa). Decimals follow the unit: atm 4, hPa/kPa 2, Pa integer. Invalid values keep the previous setting. |

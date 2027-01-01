@@ -7,6 +7,7 @@
 #include <string.h>
 #include "power_management.h"
 #include "rtc_manager.h"
+#include "config_manager.h"
 
 static const char *TAG = "SENSOR_MGMT";
 
@@ -415,6 +416,62 @@ static float delta_value(float sht41, float bme280) {
     return LOG_FAIL_VALUE;
 }
 
+/* Humidity handling (config):
+ * - Averaging (humidity_averaging_enabled): each sensor's
+ *   humidity is the mean of humidity_average_samples readings
+ *   taken independently; temperature/pressure still come from
+ *   a single reading. Failed readings never enter the mean.
+ * - Manual offsets are added afterwards, before fusion/deltas.
+ * - calibrate_humidity (one-shot): set it to true only when
+ *   both sensors are right next to each other. The next wake
+ *   samples each sensor independently (at least 3 times, or
+ *   humidity_average_samples if larger), uses the inverse-
+ *   variance fused humidity -- weighted by each sensor's
+ *   datasheet error (SHT41_HUMIDITY_SIGMA_RH /
+ *   BME280_HUMIDITY_SIGMA_RH) -- as the reference, and folds
+ *   each sensor's error against that reference into its
+ *   saved manual offset. The flag is then cleared in
+ *   config.json, so later wakes (sensors apart) just use
+ *   the learned offsets and never recalibrate. Skipped, flag
+ *   left on, unless both sensors give valid humidity. */
+static uint32_t humidity_sample_count(void) {
+    uint32_t samples = config_humidity_averaging_enabled() ? config_humidity_average_samples() : 1;
+    if (config_calibrate_humidity() && samples < 3) samples = 3;
+    return samples;
+}
+
+static float clamp_humidity(float value) {
+    return value < 0.0f ? 0.0f : value > 100.0f ? 100.0f : value;
+}
+
+static float apply_humidity_offset(float value, float offset) {
+    if (value <= LOG_FAIL_VALUE) return value;
+    return clamp_humidity(value + offset);
+}
+
+/* One-shot calibration: fold each sensor's error against
+ * the inverse-variance fused reference into its saved
+ * manual offset, then apply the same correction to this
+ * wake's readings. Only called when both readings are
+ * valid. If saving fails the correction is not applied
+ * (config_record_humidity_calibration restored the old
+ * offsets and left the flag on) and a later wake retries. */
+static void calibrate_humidity_readings(float *sht41_h, float *bme280_h) {
+    float ws = 1.0f / (SHT41_HUMIDITY_SIGMA_RH * SHT41_HUMIDITY_SIGMA_RH);
+    float wb = 1.0f / (BME280_HUMIDITY_SIGMA_RH * BME280_HUMIDITY_SIGMA_RH);
+    float reference = (ws * *sht41_h + wb * *bme280_h) / (ws + wb);
+    float sht41_delta = reference - *sht41_h;
+    float bme280_delta = reference - *bme280_h;
+    if (config_record_humidity_calibration(sht41_delta, bme280_delta) != ESP_OK) {
+        ESP_LOGE(TAG, "Humidity calibration: could not save learned offsets; keeping readings uncalibrated and retrying next wake");
+        return;
+    }
+    *sht41_h = clamp_humidity(*sht41_h + sht41_delta);
+    *bme280_h = clamp_humidity(*bme280_h + bme280_delta);
+    ESP_LOGI(TAG, "Humidity calibration: reference %.2f %%RH, SHT41 offset %+.2f, BME280 offset %+.2f (saved; calibrate_humidity cleared)",
+             reference, sht41_delta, bme280_delta);
+}
+
 esp_err_t sensor_mgmt_read_all(sensor_data_t *data, log_entry_t *entry) {
     /* Each sensor is independent: a failure marks only that sensor's
      * fields with the sentinel and the cycle still logs the rest. */
@@ -424,13 +481,56 @@ esp_err_t sensor_mgmt_read_all(sensor_data_t *data, log_entry_t *entry) {
     data->bme280.humidity_rh = SENSOR_FAIL_VALUE;
     data->bme280.pressure_pa = SENSOR_FAIL_VALUE;
 
-    bool sht_ok = read_sht41(&data->sht41) == ESP_OK;
-    if (!sht_ok) {
+    uint32_t samples = humidity_sample_count();
+    bool sht_ok = false, bme_ok = false;
+    float hum_sum = 0.0f;
+    uint32_t hum_n = 0;
+    for (uint32_t i = 0; i < samples; i++) {
+        sht41_data_t sample;
+        if (read_sht41(&sample) != ESP_OK) continue;
+        if (!sht_ok) data->sht41.temperature_c = sample.temperature_c;
+        sht_ok = true;
+        hum_sum += sample.humidity_rh;
+        hum_n++;
+    }
+    if (sht_ok) {
+        data->sht41.humidity_rh = hum_sum / (float)hum_n;
+        if (samples > 1) {
+            ESP_LOGI(TAG, "SHT41 humidity: averaged %u readings -> %.2f %%RH", hum_n, data->sht41.humidity_rh);
+        }
+    } else {
         ESP_LOGE(TAG, "SHT41 read failed; marking its T/RH as %f", (double)SENSOR_FAIL_VALUE);
     }
-    bool bme_ok = read_bme280(&data->bme280) == ESP_OK;
-    if (!bme_ok) {
+    hum_sum = 0.0f;
+    hum_n = 0;
+    for (uint32_t i = 0; i < samples; i++) {
+        bme280_data_t sample;
+        if (read_bme280(&sample) != ESP_OK) continue;
+        if (!bme_ok) data->bme280.temperature_c = sample.temperature_c; /* first good reading */
+        if (data->bme280.pressure_pa <= LOG_FAIL_VALUE && sample.pressure_pa > LOG_FAIL_VALUE) {
+            data->bme280.pressure_pa = sample.pressure_pa;
+        }
+        bme_ok = true;
+        if (sample.humidity_rh > LOG_FAIL_VALUE) {
+            hum_sum += sample.humidity_rh;
+            hum_n++;
+        }
+    }
+    if (bme_ok) {
+        if (hum_n > 0) data->bme280.humidity_rh = hum_sum / (float)hum_n;
+        if (samples > 1 && hum_n > 0) {
+            ESP_LOGI(TAG, "BME280 humidity: averaged %u readings -> %.2f %%RH", hum_n, data->bme280.humidity_rh);
+        }
+    } else {
         ESP_LOGE(TAG, "BME280 read failed; marking its T/RH/P as %f", (double)SENSOR_FAIL_VALUE);
+    }
+    data->sht41.humidity_rh = apply_humidity_offset(data->sht41.humidity_rh, config_sht41_humidity_offset_rh());
+    data->bme280.humidity_rh = apply_humidity_offset(data->bme280.humidity_rh, config_bme280_humidity_offset_rh());
+    if (config_calibrate_humidity() && data->sht41.humidity_rh > LOG_FAIL_VALUE &&
+        data->bme280.humidity_rh > LOG_FAIL_VALUE) {
+        calibrate_humidity_readings(&data->sht41.humidity_rh, &data->bme280.humidity_rh);
+    } else if (config_calibrate_humidity()) {
+        ESP_LOGW(TAG, "Humidity calibration skipped: both sensors must give valid humidity");
     }
 
     entry->sht41_temperature_c = data->sht41.temperature_c;

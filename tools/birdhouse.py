@@ -291,7 +291,10 @@ def _config_schema():
     return {
         "firmware_id": str, "sample_interval_min": (int, float),
         "timezone": str, "timestamp_mode": str, "sensor_columns": str,
-        "include_deltas": bool, "temperature_unit": str, "pressure_unit": str,
+        "include_deltas": bool, "humidity_averaging_enabled": bool,
+        "humidity_average_samples": (int, float),
+        "sht41_humidity_offset_rh": (int, float), "bme280_humidity_offset_rh": (int, float),
+        "calibrate_humidity": bool, "temperature_unit": str, "pressure_unit": str,
         "sd_firmware_update": bool, "min_battery_voltage": (int, float),
         "wait_for_time_sync": bool, "awake_hold_sec": (int, float),
         "sd_fail_hold_sec": (int, float), "log_level_serial": str,

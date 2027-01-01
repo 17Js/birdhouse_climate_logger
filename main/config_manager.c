@@ -55,6 +55,7 @@ static void config_set_defaults(void) {
     s_config.min_battery_voltage = 3.5f;
     s_config.new_log_on_poweron = true;
     s_config.error_log_max_bytes = 65536;
+    s_config.humidity_average_samples = 3; /* offsets default to 0 */
     s_config.awake_hold_sec = 5; /* dev-friendly default: never sleep instantly on a fresh card */
     s_config.sd_fail_hold_sec = 10;
     snprintf(s_config.log_level_serial, sizeof(s_config.log_level_serial), "info");
@@ -351,6 +352,26 @@ bool config_include_deltas(void) {
     return s_config.include_deltas;
 }
 
+bool config_humidity_averaging_enabled(void) {
+    return s_config.humidity_averaging_enabled;
+}
+
+uint32_t config_humidity_average_samples(void) {
+    return s_config.humidity_average_samples;
+}
+
+float config_sht41_humidity_offset_rh(void) {
+    return s_config.sht41_humidity_offset_rh;
+}
+
+float config_bme280_humidity_offset_rh(void) {
+    return s_config.bme280_humidity_offset_rh;
+}
+
+bool config_calibrate_humidity(void) {
+    return s_config.calibrate_humidity;
+}
+
 const char *config_temperature_unit(void) {
     return s_config.temperature_unit;
 }
@@ -497,6 +518,12 @@ esp_err_t config_save(void) {
     fprintf(f, ",\n  \"timestamp_mode\": \"%s\"", s_config.timestamp_mode);
     fprintf(f, ",\n  \"sensor_columns\": \"%s\"", s_config.sensor_columns);
     fprintf(f, ",\n  \"include_deltas\": %s", s_config.include_deltas ? "true" : "false");
+    fprintf(f, ",\n  \"humidity_averaging_enabled\": %s,\n  \"humidity_average_samples\": %u,\n  \"sht41_humidity_offset_rh\": %g,\n  \"bme280_humidity_offset_rh\": %g,\n  \"calibrate_humidity\": %s",
+            s_config.humidity_averaging_enabled ? "true" : "false",
+            (unsigned int)s_config.humidity_average_samples,
+            (double)s_config.sht41_humidity_offset_rh,
+            (double)s_config.bme280_humidity_offset_rh,
+            s_config.calibrate_humidity ? "true" : "false");
     fprintf(f, ",\n  \"temperature_unit\": \"%s\",\n  \"pressure_unit\": \"%s\",\n  \"sd_firmware_update\": %s", s_config.temperature_unit, s_config.pressure_unit, s_config.sd_firmware_update ? "true" : "false");
     fprintf(f, ",\n  \"min_battery_voltage\": %g", (double)s_config.min_battery_voltage);
     fprintf(f, ",\n  \"error_log_max_bytes\": %u", (unsigned int)s_config.error_log_max_bytes);
@@ -524,6 +551,25 @@ esp_err_t config_save(void) {
     if (had_old) remove(bak_path);
     return ESP_OK;
 }
+esp_err_t config_record_humidity_calibration(float sht41_delta_rh, float bme280_delta_rh) {
+    const float max_offset = 20.0f;
+    float old_sht41 = s_config.sht41_humidity_offset_rh;
+    float old_bme280 = s_config.bme280_humidity_offset_rh;
+    bool old_flag = s_config.calibrate_humidity;
+    float new_sht41 = old_sht41 + sht41_delta_rh;
+    float new_bme280 = old_bme280 + bme280_delta_rh;
+    s_config.sht41_humidity_offset_rh = new_sht41 < -max_offset ? -max_offset : new_sht41 > max_offset ? max_offset : new_sht41;
+    s_config.bme280_humidity_offset_rh = new_bme280 < -max_offset ? -max_offset : new_bme280 > max_offset ? max_offset : new_bme280;
+    s_config.calibrate_humidity = false;
+    esp_err_t ret = config_save();
+    if (ret != ESP_OK) {
+        s_config.sht41_humidity_offset_rh = old_sht41;
+        s_config.bme280_humidity_offset_rh = old_bme280;
+        s_config.calibrate_humidity = old_flag;
+    }
+    return ret;
+}
+
 
 esp_err_t config_load(void) {
     config_set_defaults();
@@ -608,6 +654,27 @@ esp_err_t config_load(void) {
     bool deltas = false;
     if (json_get_bool(buf, "include_deltas", &deltas)) {
         s_config.include_deltas = deltas;
+    }
+    bool hum_avg = false;
+    if (json_get_bool(buf, "humidity_averaging_enabled", &hum_avg)) {
+        s_config.humidity_averaging_enabled = hum_avg;
+    }
+    double hum_samples = 0;
+    if (json_get_number(buf, "humidity_average_samples", &hum_samples)) {
+        if (hum_samples < 1) s_config.humidity_average_samples = 1;
+        else if (hum_samples > 10) s_config.humidity_average_samples = 10;
+        else s_config.humidity_average_samples = (uint32_t)hum_samples;
+    }
+    double hum_off = 0;
+    if (json_get_number(buf, "sht41_humidity_offset_rh", &hum_off)) {
+        s_config.sht41_humidity_offset_rh = (float)(hum_off < -20 ? -20 : hum_off > 20 ? 20 : hum_off);
+    }
+    if (json_get_number(buf, "bme280_humidity_offset_rh", &hum_off)) {
+        s_config.bme280_humidity_offset_rh = (float)(hum_off < -20 ? -20 : hum_off > 20 ? 20 : hum_off);
+    }
+    bool calibrate_hum = false;
+    if (json_get_bool(buf, "calibrate_humidity", &calibrate_hum)) {
+        s_config.calibrate_humidity = calibrate_hum;
     }
     char tunit[sizeof(s_config.temperature_unit)] = "";
     if (json_get_string(buf, "temperature_unit", tunit, sizeof(tunit))) {

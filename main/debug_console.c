@@ -285,6 +285,11 @@ static void cmd_info(void) {
            "timestamp_mode:   %s\n"
            "sensor_columns:   %s\n"
            "include_deltas:   %s\n"
+           "humidity_averaging_enabled: %s\n"
+           "humidity_average_samples: %u\n"
+           "sht41_humidity_offset_rh: %g\n"
+           "bme280_humidity_offset_rh: %g\n"
+           "calibrate_humidity: %s\n"
            "temperature_unit: %s\n"
            "pressure_unit:    %s\n"
            "sd_firmware_update: %s\n"
@@ -309,6 +314,11 @@ static void cmd_info(void) {
            config_timestamp_mode(),
            config_sensor_columns(),
            config_include_deltas() ? "true" : "false",
+           config_humidity_averaging_enabled() ? "true" : "false",
+           (unsigned int)config_humidity_average_samples(),
+           (double)config_sht41_humidity_offset_rh(),
+           (double)config_bme280_humidity_offset_rh(),
+           config_calibrate_humidity() ? "true" : "false",
            config_temperature_unit(),
            config_pressure_unit(),
            config_sd_firmware_update() ? "true" : "false",
