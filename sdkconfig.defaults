@@ -11,3 +11,11 @@ CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
 CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
 CONFIG_PARTITION_TABLE_CUSTOM=y
 CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
+
+# The main task runs the whole wake cycle (sensors -> localtime_r()
+# -> CSV write -> config_save) on the ESP-IDF default 3584-byte
+# stack, which proved marginal: intermittent "stack overflow in
+# task main" panics right after the ADC read, on some wakes and
+# not others. 8192 bytes gives the timestamp conversion and the
+# one-shot humidity calibration's config save real headroom.
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192

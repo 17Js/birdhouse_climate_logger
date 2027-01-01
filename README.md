@@ -435,7 +435,7 @@ default 10 s, then applies).
 
 For field use, no USB needed. Copy a built app image to the
 card root as `firmware-<X.Y.Z>.bin` — no renaming needed (e.g.
-`cp build/birdhouse_climate_logger.bin firmware-2.2.0.bin` while
+`cp build/birdhouse_climate_logger.bin firmware-2.2.1.bin` while
 the card is in a reader). If several versioned files are
 present, the highest version wins (compared numerically, so
 `1.10.0` beats `1.9.0`). A legacy `firmware.bin` is used only
@@ -470,7 +470,7 @@ keep the editor closed (the log is still written).
 ## Versioning
 
 Semantic versioning, single source of truth: `VERSION` in the top-level
-`CMakeLists.txt` (currently `2.2.0`), surfaced at runtime via
+`CMakeLists.txt` (currently `2.2.1`), surfaced at runtime via
 `esp_app_desc()`.
 
 - **MAJOR** — breaking change (e.g. log/config format)

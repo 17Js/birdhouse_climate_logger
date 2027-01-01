@@ -4,6 +4,14 @@ All notable changes to the Birdhouse Climate Logger firmware are
 documented here. Versioning is semantic: MAJOR = breaking change,
 MINOR = new features, PATCH = bug fixes only.
 
+## [2.2.1] — 2027-01-01
+
+- **Fix: intermittent main-task stack overflow.** Wakes sometimes
+  panicked with "stack overflow in task main" right after the ADC
+  read (the 3584-byte default main-task stack was marginal for
+  the timestamp conversion). Raised `CONFIG_ESP_MAIN_TASK_STACK_SIZE`
+  to 8192 in `sdkconfig.defaults`.
+
 ## [2.2.0] — 2027-01-01
 
 - **Humidity averaging, manual offsets, and one-shot calibration.**
