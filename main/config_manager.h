@@ -47,6 +47,12 @@ typedef struct {
     /* Open the serial debug console after each sample instead of
      * sleeping, until 'q' is entered (default false). */
     bool debug_console;
+    /* Blink patterns on the onboard LED (GPIO 8) for special
+     * events: firmware update installed, new log file, peripheral
+     * registration failure, SD mount failure, battery shutoff,
+     * data write failure, and update check-in (default true).
+     * Before config_load() (no card) indicators default to on. */
+    bool status_led_indicators;
     /* Stay awake for sample_interval_min and restart, instead of
      * deep-sleeping (default false). Not honoured before
      * config_load(). */
@@ -227,6 +233,11 @@ esp_err_t config_resolve_active_log(const char *utc_timestamp, bool is_power_on,
 /* Whether the interactive serial debug console opens after each
  * sample (config.debug_console). */
 bool config_debug_console(void);
+
+/* Whether the onboard LED (GPIO 8) should run blink patterns for
+ * special events (config.status_led_indicators; default true,
+ * and on before config_load() when no card is present). */
+bool config_status_led_indicators(void);
 
 /* Whether shutdown_and_sleep() should simulate deep sleep
  * (config.simulated_deep_sleep; default false). */

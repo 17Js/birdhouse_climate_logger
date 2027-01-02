@@ -28,7 +28,8 @@ bool ota_manager_is_pending_verify(void);
 bool ota_manager_maybe_update(void);
 
 /* If this firmware is pending verification and this wake wrote
- * a data row, cancel rollback. Call after the SD write attempt. */
-void ota_manager_check_in(bool cycle_written);
+ * a data row, cancel rollback. Call after the SD write attempt.
+ * Returns true when check-in actually marked the app valid. */
+bool ota_manager_check_in(bool cycle_written);
 
 #endif // OTA_MANAGER_H

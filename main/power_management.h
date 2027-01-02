@@ -2,6 +2,7 @@
 #define POWER_MANAGEMENT_H
 
 #include "esp_err.h"
+#include <stdbool.h>
 
 /**
  * @brief Initializes the power management GPIOs.
@@ -50,6 +51,24 @@ bool sd_write_disabled(void);
  * Lit while the SD-write disable switch is on.
  */
 void status_led_set(bool on);
+
+/* Blink patterns on the onboard LED (GPIO 8) for special events.
+ * Each pattern is a short, blocking sequence (a few hundred ms to
+ * ~2 s) run while the load rail is on, so it is visible during
+ * the awake_hold window; the LED is always left OFF afterwards.
+ * Patterns are suppressed when config.status_led_indicators is
+ * false (default true). */
+typedef enum {
+    STATUS_LED_UPDATE_INSTALLED, /* 3 fast blinks: SD update flashed to inactive slot */
+    STATUS_LED_NEW_LOG,          /* 2 fast blinks: a new data log file was minted */
+    STATUS_LED_PERIPHERAL_FAIL,  /* 4 slow blinks: RTC or sensor failed to register */
+    STATUS_LED_SD_FAIL,          /* 6 fast blinks: SD card would not mount */
+    STATUS_LED_BATTERY_LOW,      /* 2 long blinks: battery shutoff / under-load skip */
+    STATUS_LED_WRITE_FAIL,       /* 1 long blink: data write to SD failed */
+    STATUS_LED_CHECK_IN,         /* 3 slow blinks: new firmware confirmed itself */
+} status_led_pattern_t;
+
+void status_led_pattern(status_led_pattern_t pattern);
 
 /**
  * @brief Reads the battery voltage via ADC.

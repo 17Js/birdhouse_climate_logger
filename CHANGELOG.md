@@ -4,6 +4,17 @@ All notable changes to the Birdhouse Climate Logger firmware are
 documented here. Versioning is semantic: MAJOR = breaking change,
 MINOR = new features, PATCH = bug fixes only.
 
+## [2.4.0] — 2027-01-01
+
+- **Onboard LED indicators (GPIO 8).** New `status_led_indicators`
+  config key (default `true`) enables blink patterns for special
+  events: firmware update installed (3 fast blinks), new log file
+  minted (2 fast), RTC/sensor registration failure (4 slow), SD
+  mount failure (6 fast), battery shutoff or under-load skip (2
+  long), data write failure (1 long), and update check-in (3 slow).
+  Patterns run while the load rail is on and always leave the LED
+  off; `false` disables them all.
+
 ## [2.3.1] — 2027-01-01
 
 - **`firmware_id` renamed to `card_id`** in `config.json` (the value

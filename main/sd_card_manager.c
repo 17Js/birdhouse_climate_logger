@@ -1,5 +1,6 @@
 #include "sd_card_manager.h"
 #include "config_manager.h"
+#include "power_management.h" /* status_led_pattern() */
 #include "hardware_config.h"
 #include "esp_log.h"
 #include "esp_vfs_fat.h"
@@ -286,6 +287,11 @@ esp_err_t sd_card_write_entry(const log_entry_t *entry) {
      * power cut cannot leave a half-written record behind. */
     fflush(f);
     fclose(f);
+    if (is_new) {
+        /* Header was just written: this wake minted a fresh log
+         * file rather than appending to the current one. */
+        status_led_pattern(STATUS_LED_NEW_LOG);
+    }
     return ESP_OK;
 }
 

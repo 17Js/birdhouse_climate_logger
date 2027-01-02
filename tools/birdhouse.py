@@ -367,7 +367,8 @@ def _config_schema():
         "sd_fail_hold_sec": (int, float), "log_level_serial": str,
         "log_level_file": str, "new_log_on_poweron": bool,
         "custom_log_name": str, "active_log_READ_ONLY": str,
-        "debug_console": bool, "simulated_deep_sleep": bool,
+        "debug_console": bool, "status_led_indicators": bool,
+        "simulated_deep_sleep": bool,
         "error_log_max_bytes": (int, float),
     }
 

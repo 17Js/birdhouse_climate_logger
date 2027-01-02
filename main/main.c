@@ -252,6 +252,7 @@ void app_main(void)
         float min_v = config_peek_min_battery_voltage();
         if (min_v > 0 && (v <= LOG_FAIL_VALUE || v < min_v)) {
             ESP_LOGW(TAG, "Battery %.2f V below shutoff threshold %.2f V (or unreadable); skipping cycle, no SD writes", v, min_v);
+            status_led_pattern(STATUS_LED_BATTERY_LOW);
             fflush(stdout);
             shutdown_and_sleep();
         }
@@ -266,6 +267,7 @@ void app_main(void)
         uint32_t fail_hold = config_sd_fail_hold_sec();
         ESP_LOGE(TAG, "Failed to initialize SD card after 3 attempts; holding awake %lu s before deep sleep (sd_fail_hold_sec)",
                  (unsigned long)fail_hold);
+        status_led_pattern(STATUS_LED_SD_FAIL);
         if (fail_hold > 0) {
             fflush(stdout);
             vTaskDelay(pdMS_TO_TICKS(fail_hold * 1000U));
@@ -288,6 +290,7 @@ void app_main(void)
          * straight to deep sleep -- the bootloader boots the new
          * partition (pending verify) on the next wake. */
         if (ota_manager_maybe_update()) {
+            status_led_pattern(STATUS_LED_UPDATE_INSTALLED);
             shutdown_and_sleep();
         }
     }
@@ -296,6 +299,7 @@ void app_main(void)
     //    sensors add themselves to that bus in sensor_mgmt_init().
     if (ds3231_init() != ESP_OK) {
         ESP_LOGE(TAG, "Failed to initialize RTC!");
+        status_led_pattern(STATUS_LED_PERIPHERAL_FAIL);
     } else {
         // Factory-default DS3231s read 2000-xx-xx. Seed the clock once
         // from the build time (treated as UTC -- approximate until the
@@ -341,6 +345,7 @@ void app_main(void)
 
     if (sensor_mgmt_init() != ESP_OK) {
         ESP_LOGW(TAG, "Sensor init had failures; failed reads will log -999.00");
+        status_led_pattern(STATUS_LED_PERIPHERAL_FAIL);
     }
 
     // 5. Perform Data Capture and Logging
@@ -364,16 +369,22 @@ void app_main(void)
         float min_v = config_min_battery_voltage();
         if (min_v > 0 && (log_entry.battery_voltage <= LOG_FAIL_VALUE || log_entry.battery_voltage < min_v)) {
             ESP_LOGW(TAG, "Battery %.2f V below shutoff threshold %.2f V under load; skipping SD write", log_entry.battery_voltage, min_v);
+            status_led_pattern(STATUS_LED_BATTERY_LOW);
         } else {
             cycle_written = sd_card_write_entry(&log_entry) == ESP_OK;
-            if (!cycle_written) ESP_LOGE(TAG, "Failed to write to SD card!");
+            if (!cycle_written) {
+                ESP_LOGE(TAG, "Failed to write to SD card!");
+                status_led_pattern(STATUS_LED_WRITE_FAIL);
+            }
         }
     }
     /* 6a. SD-update check-in: a freshly installed firmware
      * confirms itself only after a successful data cycle. If
      * this wake wrote nothing, the bootloader rolls back on
      * the next reset. */
-    ota_manager_check_in(cycle_written);
+    if (ota_manager_check_in(cycle_written)) {
+        status_led_pattern(STATUS_LED_CHECK_IN);
+    }
 
     /* 6b. Optional interactive debug console (config.debug_console):
      * blocks with the SD card mounted and the load rail on until

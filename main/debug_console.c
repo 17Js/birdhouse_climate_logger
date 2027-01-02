@@ -301,6 +301,7 @@ static void cmd_info(void) {
            "simulated_deep_sleep: %s\n"
            "sd_fail_hold_sec: %u\n"
            "debug_console:    %s\n"
+           "status_led_indicators: %s\n"
            "new_log_on_poweron: %s\n"
            "custom_log_name:  \"%s\"\n"
            "active_log_READ_ONLY: \"%s\"\n"
@@ -330,6 +331,7 @@ static void cmd_info(void) {
            config_simulated_deep_sleep() ? "true" : "false",
            cfg != NULL ? (unsigned int)cfg->sd_fail_hold_sec : 10u,
            cfg != NULL && cfg->debug_console ? "true" : "false",
+           config_status_led_indicators() ? "true" : "false",
            cfg != NULL && cfg->new_log_on_poweron ? "true" : "false",
            cfg != NULL ? cfg->custom_log_name : "",
            cfg != NULL ? cfg->active_log_read_only : "",

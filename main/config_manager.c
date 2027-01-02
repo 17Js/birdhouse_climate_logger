@@ -51,6 +51,7 @@ static void config_set_defaults(void) {
     snprintf(s_config.temperature_unit, sizeof(s_config.temperature_unit), "celsius");
     snprintf(s_config.pressure_unit, sizeof(s_config.pressure_unit), "atm");
     s_config.sd_firmware_update = true;
+    s_config.status_led_indicators = true;
     s_config.sample_interval_min = DEEP_SLEEP_DURATION_MIN;
     s_config.min_battery_voltage = 3.5f;
     s_config.new_log_on_poweron = true;
@@ -381,6 +382,13 @@ bool config_debug_console(void) {
     return s_config.debug_console;
 }
 
+bool config_status_led_indicators(void) {
+    /* Zero-initialised (off) before config_load(), but the SD-mount
+     * failure pattern fires before any config can be read -- so
+     * default to on until a config has actually been loaded. */
+    return s_loaded ? s_config.status_led_indicators : true;
+}
+
 bool config_simulated_deep_sleep(void) {
     /* Zero-initialised (false) before config_load(), so the
      * no-card path always takes real deep sleep. */
@@ -580,7 +588,7 @@ esp_err_t config_save(void) {
     fprintf(f, "\n  \"min_battery_voltage\": %g", (double)s_config.min_battery_voltage);
     fprintf(f, ",\n  \"error_log_max_bytes\": %u", (unsigned int)s_config.error_log_max_bytes);
     fprintf(f, ",\n// Log files and the serial debug console.");
-    fprintf(f, "\n  \"new_log_on_poweron\": %s,\n  \"custom_log_name\": \"%s\",\n  \"active_log_READ_ONLY\": \"%s\",\n  \"debug_console\": %s,\n  \"simulated_deep_sleep\": %s", s_config.new_log_on_poweron ? "true" : "false", s_config.custom_log_name, s_config.active_log_read_only, s_config.debug_console ? "true" : "false", s_config.simulated_deep_sleep ? "true" : "false");
+    fprintf(f, "\n  \"new_log_on_poweron\": %s,\n  \"custom_log_name\": \"%s\",\n  \"active_log_READ_ONLY\": \"%s\",\n  \"debug_console\": %s,\n  \"simulated_deep_sleep\": %s,\n  \"status_led_indicators\": %s", s_config.new_log_on_poweron ? "true" : "false", s_config.custom_log_name, s_config.active_log_read_only, s_config.debug_console ? "true" : "false", s_config.simulated_deep_sleep ? "true" : "false", s_config.status_led_indicators ? "true" : "false");
     /* active_log_READ_ONLY is firmware-managed: it records the
      * current log file, but editing it by hand has no effect --
      * files are minted/reused per new_log_on_poweron and
@@ -803,6 +811,10 @@ esp_err_t config_load(void) {
     bool dbg = false;
     if (json_get_bool(buf, "debug_console", &dbg)) {
         s_config.debug_console = dbg;
+    }
+    bool led_ind = true;
+    if (json_get_bool(buf, "status_led_indicators", &led_ind)) {
+        s_config.status_led_indicators = led_ind;
     }
     bool sim_sleep = false;
     if (json_get_bool(buf, "simulated_deep_sleep", &sim_sleep)) {

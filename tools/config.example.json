@@ -39,6 +39,7 @@
   "custom_log_name": "",
   "active_log_READ_ONLY": "",  // firmware-managed; editing has no effect
   "debug_console": false,
+  "status_led_indicators": true,  // onboard LED (GPIO 8) blink patterns for special events
   "simulated_deep_sleep": false,
   "error_log_max_bytes": 65536
 }

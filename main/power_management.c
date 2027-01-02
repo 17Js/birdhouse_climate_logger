@@ -1,4 +1,5 @@
 #include "power_management.h"
+#include "config_manager.h" /* config_status_led_indicators() */
 #include "sensor_manager.h" /* LOG_FAIL_VALUE */
 #include "hardware_config.h"
 #include "driver/gpio.h"
@@ -125,6 +126,44 @@ bool sd_write_disabled(void) {
 void status_led_set(bool on) {
     /* Active-low LED: drive LOW to light it, HIGH to turn it off. */
     gpio_set_level(GPIO_STATUS_LED_PIN, on ? 0 : 1);
+}
+
+/* One on/off pulse, then leave the LED off. */
+static void status_led_pulse(uint32_t on_ms, uint32_t off_ms) {
+    status_led_set(true);
+    vTaskDelay(pdMS_TO_TICKS(on_ms));
+    status_led_set(false);
+    if (off_ms > 0) vTaskDelay(pdMS_TO_TICKS(off_ms));
+}
+
+void status_led_pattern(status_led_pattern_t pattern) {
+    if (!config_status_led_indicators()) return;
+    /* Fast = 120 ms on / 120 ms off; slow = 350 / 350; long = 700 / 300.
+     * The counts/timings are the code: see status_led_pattern_t. */
+    switch (pattern) {
+        case STATUS_LED_UPDATE_INSTALLED:
+            for (int i = 0; i < 3; i++) status_led_pulse(120, 120);
+            break;
+        case STATUS_LED_NEW_LOG:
+            for (int i = 0; i < 2; i++) status_led_pulse(120, 120);
+            break;
+        case STATUS_LED_PERIPHERAL_FAIL:
+            for (int i = 0; i < 4; i++) status_led_pulse(350, 350);
+            break;
+        case STATUS_LED_SD_FAIL:
+            for (int i = 0; i < 6; i++) status_led_pulse(120, 120);
+            break;
+        case STATUS_LED_BATTERY_LOW:
+            for (int i = 0; i < 2; i++) status_led_pulse(700, 300);
+            break;
+        case STATUS_LED_WRITE_FAIL:
+            status_led_pulse(700, 0);
+            break;
+        case STATUS_LED_CHECK_IN:
+            for (int i = 0; i < 3; i++) status_led_pulse(350, 350);
+            break;
+    }
+    status_led_set(false);
 }
 
 esp_err_t power_rail_on(void) {

@@ -289,16 +289,17 @@ bool ota_manager_is_pending_verify(void) {
            state == ESP_OTA_IMG_PENDING_VERIFY;
 }
 
-void ota_manager_check_in(bool cycle_written) {
-    if (!cycle_written || !ota_manager_is_pending_verify()) return;
+bool ota_manager_check_in(bool cycle_written) {
+    if (!cycle_written || !ota_manager_is_pending_verify()) return false;
     esp_err_t err = esp_ota_mark_app_valid_cancel_rollback();
     if (err == ESP_OK) {
         ESP_LOGI(TAG, "Check-in: %s confirmed valid, rollback cancelled",
                  config_firmware_version());
-    } else {
-        ESP_LOGW(TAG, "Check-in mark_app_valid failed: %s (bootloader may roll back)",
-                 esp_err_to_name(err));
+        return true;
     }
+    ESP_LOGW(TAG, "Check-in mark_app_valid failed: %s (bootloader may roll back)",
+             esp_err_to_name(err));
+    return false;
 }
 
 bool ota_manager_maybe_update(void) {
