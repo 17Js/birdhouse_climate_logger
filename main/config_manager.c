@@ -44,7 +44,7 @@ static const struct { const char *name; const char *posix; } s_tz_table[] = {
 
 static void config_set_defaults(void) {
     memset(&s_config, 0, sizeof(s_config));
-    snprintf(s_config.firmware_id, sizeof(s_config.firmware_id), "%s", DEFAULT_FIRMWARE_ID);
+    snprintf(s_config.card_id, sizeof(s_config.card_id), "%s", DEFAULT_CARD_ID);
     snprintf(s_config.timezone, sizeof(s_config.timezone), "%s", DEFAULT_TIMEZONE);
     snprintf(s_config.timestamp_mode, sizeof(s_config.timestamp_mode), "both");
     snprintf(s_config.sensor_columns, sizeof(s_config.sensor_columns), "both");
@@ -62,8 +62,8 @@ static void config_set_defaults(void) {
     snprintf(s_config.log_level_file, sizeof(s_config.log_level_file), "warn");
 }
 
-static bool firmware_id_is_valid(const char *id) {
-    if (id == NULL || id[0] == '\0' || strlen(id) > FIRMWARE_ID_MAX_LEN) return false;
+static bool card_id_is_valid(const char *id) {
+    if (id == NULL || id[0] == '\0' || strlen(id) > CARD_ID_MAX_LEN) return false;
     if (strcmp(id, ".") == 0 || strcmp(id, "..") == 0) return false;
     for (const char *p = id; *p; p++) {
         unsigned char c = (unsigned char)*p;
@@ -557,8 +557,8 @@ esp_err_t config_save(void) {
         return ESP_FAIL;
     }
     fprintf(f, "// Birdhouse Climate Logger configuration.\n// Edit the values below; // and /* */ comments are ignored.\n// A missing or bad value falls back to its default.\n");
-    fprintf(f, "{\n  \"firmware_id\": \"%s\",\n  \"sample_interval_min\": %g,\n  \"timezone\": \"%s\",\n  \"wait_for_time_sync\": %s,\n  \"awake_hold_sec\": %u,\n  \"sd_fail_hold_sec\": %u,\n  \"log_level_serial\": \"%s\",\n  \"log_level_file\": \"%s\"", 
-            s_config.firmware_id, s_config.sample_interval_min,
+    fprintf(f, "{\n  \"card_id\": \"%s\",\n  \"sample_interval_min\": %g,\n  \"timezone\": \"%s\",\n  \"wait_for_time_sync\": %s,\n  \"awake_hold_sec\": %u,\n  \"sd_fail_hold_sec\": %u,\n  \"log_level_serial\": \"%s\",\n  \"log_level_file\": \"%s\"", 
+            s_config.card_id, s_config.sample_interval_min,
             s_config.timezone, s_config.wait_for_time_sync ? "true" : "false",
             (unsigned int)s_config.awake_hold_sec,
             (unsigned int)s_config.sd_fail_hold_sec,
@@ -643,17 +643,19 @@ esp_err_t config_load(void) {
 
     /* No full JSON validation: the accessors simply miss keys they
      * cannot find/parse, leaving firmware defaults in place. */
-    /* Canonical key is "firmware_id". The old "software_id" key is
-     * still honoured on load only, so cards written by v1.1.0 keep
-     * working; the next config_save() writes "firmware_id" only. */
-    char fid[FIRMWARE_ID_MAX_LEN + 1];
-    if (json_get_string(buf, "firmware_id", fid, sizeof(fid)) ||
+    /* Canonical key is "card_id". The old "firmware_id" and
+     * "software_id" keys are still honoured on load only, so cards
+     * written by earlier firmware keep working; the next
+     * config_save() writes "card_id" only. */
+    char fid[CARD_ID_MAX_LEN + 1];
+    if (json_get_string(buf, "card_id", fid, sizeof(fid)) ||
+        json_get_string(buf, "firmware_id", fid, sizeof(fid)) ||
         json_get_string(buf, "software_id", fid, sizeof(fid))) {
-        if (firmware_id_is_valid(fid)) {
-            snprintf(s_config.firmware_id, sizeof(s_config.firmware_id), "%s", fid);
+        if (card_id_is_valid(fid)) {
+            snprintf(s_config.card_id, sizeof(s_config.card_id), "%s", fid);
         } else {
-            ESP_LOGW(TAG, "Invalid firmware_id '%s' in %s; keeping '%s'",
-                     fid, CONFIG_PATH, s_config.firmware_id);
+            ESP_LOGW(TAG, "Invalid card_id '%s' in %s; keeping '%s'",
+                     fid, CONFIG_PATH, s_config.card_id);
         }
     }
     /* Canonical unit is MINUTES: "sample_interval_min" (fractional,
@@ -761,7 +763,7 @@ esp_err_t config_load(void) {
     }
     char cln[ACTIVE_LOG_MAX_LEN + 1];
     if (json_get_string(buf, "custom_log_name", cln, sizeof(cln))) {
-        if (cln[0] != '\0' && firmware_id_is_valid(cln)) {
+        if (cln[0] != '\0' && card_id_is_valid(cln)) {
             snprintf(s_config.custom_log_name, sizeof(s_config.custom_log_name), "%s", cln);
         } else if (cln[0] != '\0') {
             ESP_LOGW(TAG, "Invalid custom_log_name '%s' (path separators/illegal chars); ignoring it", cln);
@@ -815,8 +817,10 @@ esp_err_t config_load(void) {
      * was defaulted, clamped, or read from a legacy key, so a bad
      * hand edit is visible at boot instead of silently ignored. */
     char notes[256] = "";
-    if (!json_get_string(buf, "firmware_id", fid, sizeof(fid)) && !json_get_string(buf, "software_id", fid, sizeof(fid)))
-        strncat(notes, " firmware_id=defaulted;", sizeof(notes) - strlen(notes) - 1);
+    if (!json_get_string(buf, "card_id", fid, sizeof(fid)) &&
+        !json_get_string(buf, "firmware_id", fid, sizeof(fid)) &&
+        !json_get_string(buf, "software_id", fid, sizeof(fid)))
+        strncat(notes, " card_id=defaulted;", sizeof(notes) - strlen(notes) - 1);
     if (!have_interval) strncat(notes, " sample_interval_min=defaulted;", sizeof(notes) - strlen(notes) - 1);
     if (have_interval && (interval < 0.05 || interval > 1440)) strncat(notes, " sample_interval_min=clamped;", sizeof(notes) - strlen(notes) - 1);
     if (!json_get_string(buf, "timezone", tz, sizeof(tz))) strncat(notes, " timezone=defaulted;", sizeof(notes) - strlen(notes) - 1);
@@ -830,8 +834,8 @@ esp_err_t config_load(void) {
 
     free(buf);
     s_loaded = true;
-    ESP_LOGI(TAG, "Config loaded: firmware_id=%s sample_interval_min=%g timezone=%s wait_for_time_sync=%s awake_hold_sec=%u%s%s",
-             s_config.firmware_id, s_config.sample_interval_min,
+    ESP_LOGI(TAG, "Config loaded: card_id=%s sample_interval_min=%g timezone=%s wait_for_time_sync=%s awake_hold_sec=%u%s%s",
+             s_config.card_id, s_config.sample_interval_min,
              s_config.timezone, s_config.wait_for_time_sync ? "true" : "false",
              (unsigned int)s_config.awake_hold_sec,
              s_config.active_log_read_only[0] ? " active_log_READ_ONLY=" : "", s_config.active_log_read_only);
@@ -871,21 +875,21 @@ esp_err_t config_ensure_identity_files(void) {
      * prefixes so the meaning survives a bare filename listing:
      *   _Firmware_v<version>   e.g. _Firmware_v1.3.0
      *   _MAC_<12 hex digits>   e.g. _MAC_10003BDCB594
-     *   _Card_ID_<firmware_id> e.g. _Card_ID_HOMEKITCHEN-01
+     *   _Card_ID_<card_id> e.g. _Card_ID_HOMEKITCHEN-01
      * All three carry a leading "_" (0x5F), so they sort ahead
      * of config.json and logs/. Content is the bare value plus
      * a newline. */
     char fw_name[48], mac_name[32], card_name[48];
     snprintf(fw_name, sizeof(fw_name), "_Firmware_v%s", config_firmware_version());
     snprintf(mac_name, sizeof(mac_name), "_MAC_%s", mac_hex());
-    snprintf(card_name, sizeof(card_name), "_Card_ID_%s", s_config.firmware_id);
+    snprintf(card_name, sizeof(card_name), "_Card_ID_%s", s_config.card_id);
     struct { const char *name; const char *content; } files[3];
     files[0].name = fw_name;
     files[0].content = config_firmware_version();
     files[1].name = mac_name;
     files[1].content = mac_hex();
     files[2].name = card_name;
-    files[2].content = s_config.firmware_id;
+    files[2].content = s_config.card_id;
     char content[64];
     char full_path[80];
     esp_err_t ret = ESP_OK;
@@ -951,7 +955,7 @@ esp_err_t config_ensure_identity_files(void) {
 
 /* True if active_log_read_only still belongs to the current
  * firmware ID, version and hardware ID (which embeds the MAC):
- * "FID_v<version>_YYYYMMDD_HHMMSS_HID.csv". A custom_log_name
+ * "<card_id>_v<version>_YYYYMMDD_HHMMSS_HID.csv". A custom_log_name
  * file also counts as current (it is the same name every wake). */
 static bool active_log_matches_current_ids(void) {
     if (s_config.custom_log_name[0] != '\0') {
@@ -959,9 +963,9 @@ static bool active_log_matches_current_ids(void) {
     }
     const char *hid = config_hardware_id();
     const char *ver = config_firmware_version();
-    char prefix[FIRMWARE_ID_MAX_LEN + 2 + 32];
+    char prefix[CARD_ID_MAX_LEN + 2 + 32];
     char suffix[24 + 6];
-    snprintf(prefix, sizeof(prefix), "%s_v%s_", s_config.firmware_id, ver);
+    snprintf(prefix, sizeof(prefix), "%s_v%s_", s_config.card_id, ver);
     snprintf(suffix, sizeof(suffix), "_%s.csv", hid);
     size_t plen = strlen(prefix), slen = strlen(suffix);
     return s_config.active_log_read_only[0] != '\0' &&
@@ -990,8 +994,9 @@ esp_err_t config_resolve_active_log(const char *utc_timestamp, bool is_power_on,
         snprintf(out_path, out_size, "/sdcard/data/%s", s_config.custom_log_name);
         return ESP_OK;
     }
-    /* Deep-sleep timer wakes append to the current file (when the
-     * reuse rules allow it); only a power-on mints a new one. */
+    /* Non-power-on wakes (deep-sleep timer wakes and simulated
+     * deep-sleep restarts) append to the current file (when the
+     * reuse rules allow it); only a true power-on mints a new one. */
     if ((!is_power_on || !s_config.new_log_on_poweron) && active_log_matches_current_ids()) {
         snprintf(out_path, out_size, "/sdcard/data/%s", s_config.active_log_read_only);
         return ESP_OK;
@@ -1008,14 +1013,14 @@ esp_err_t config_resolve_active_log(const char *utc_timestamp, bool is_power_on,
      * current file to reuse). The full UTC timestamp
      * (YYYYMMDD_HHMMSS) makes the name unique across wakes on the
      * same day; a _1/_2 suffix disambiguates two wakes in the same
-     * second. Format: FID_v<version>_YYYYMMDD_HHMMSS_HID.csv. */
+     * second. Format: <card_id>_v<version>_YYYYMMDD_HHMMSS_HID.csv. */
     int year = atoi(utc_timestamp), mon = atoi(utc_timestamp + 5), day = atoi(utc_timestamp + 8);
     int hh = atoi(utc_timestamp + 11), mm = atoi(utc_timestamp + 14), ss = atoi(utc_timestamp + 17);
     char base[192], candidate[192], full[224];
     if (snprintf(base, sizeof(base), "%s_v%s_%04d%02d%02d_%02d%02d%02d_%s",
-                 s_config.firmware_id, config_firmware_version(), year, mon, day, hh, mm, ss,
+                 s_config.card_id, config_firmware_version(), year, mon, day, hh, mm, ss,
                  config_hardware_id()) >= (int)sizeof(base)) {
-        ESP_LOGE(TAG, "Log filename too long for firmware_id/version/hardware_id");
+        ESP_LOGE(TAG, "Log filename too long for card_id/version/hardware_id");
         return ESP_FAIL;
     }
     bool minted = false;

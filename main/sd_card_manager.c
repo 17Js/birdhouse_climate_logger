@@ -7,6 +7,7 @@
 #include "driver/spi_master.h"
 #include "driver/gpio.h"
 #include "esp_sleep.h"
+#include "esp_system.h"
 #include <stdio.h>
 #include <string.h>
 #include <errno.h>
@@ -19,9 +20,10 @@ static const char *MOUNT_POINT = "/sdcard";
  * /sdcard/logs, written by event_log.c). */
 static const char *DATA_DIR = "/sdcard/data";
 /* Log file naming (see config_resolve_active_log): a custom_log_name
- * if set, else FID_v<version>_YYYYMMDD_HHMMSS_HID.csv -- minted on
- * power-on (when new_log_on_poweron is set), appended to on
- * deep-sleep timer wakes. */
+ * if set, else <card_id>_v<version>_YYYYMMDD_HHMMSS_HID.csv --
+ * minted on power-on (when new_log_on_poweron is set), appended to
+ * on every other wake (deep-sleep timer wakes and simulated
+ * deep-sleep restarts alike). */
 
 static sdmmc_card_t *s_card;
 
@@ -143,10 +145,14 @@ static float pressure_convert(float pa, float divisor) {
 
 esp_err_t sd_card_write_entry(const log_entry_t *entry) {
     char log_path[256];
-    /* A deep-sleep timer wake appends to the current log; any other
-     * wake (power-on, reset, ...) counts as a power-on and, when
-     * new_log_on_poweron is set, mints a new file. */
-    bool is_power_on = (esp_sleep_get_wakeup_causes() & (1ULL << ESP_SLEEP_WAKEUP_TIMER)) == 0;
+    /* Only a true power-on mints a new log (when new_log_on_poweron
+     * is set); every other wake appends. Reset reason, not wake
+     * cause, is the discriminator: a deep-sleep timer wake reports
+     * ESP_RST_DEEPSLEEP and a simulated deep-sleep restart reports
+     * ESP_RST_SW, while only a fresh power-on reports
+     * ESP_RST_POWERON. Testing the wake cause instead mistook every
+     * simulated cycle for a power-on and minted a file per cycle. */
+    bool is_power_on = (esp_reset_reason() == ESP_RST_POWERON);
     if (config_resolve_active_log(entry->timestamp_utc, is_power_on, log_path, sizeof(log_path)) != ESP_OK) {
         ESP_LOGE(TAG, "Failed to resolve active log path");
         return ESP_FAIL;

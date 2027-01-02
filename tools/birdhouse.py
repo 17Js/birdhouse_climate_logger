@@ -7,8 +7,12 @@ reset pulses, esptool invocation, dashboard rendering) is exactly
 what was tested:
 
     tools/birdhouse.py flash [--timeout SECONDS]      # build + USB flash (tools/flash.sh)
-    tools/birdhouse.py build [--release]              # ninja build; --release also
-                                                      # copies the image to
+    tools/birdhouse.py build [--release [--bump major|minor|patch]]
+                                                      # ninja build; --release
+                                                      # bumps the version in
+                                                      # CMakeLists.txt first
+                                                      # (patch by default), builds,
+                                                      # then copies the image to
                                                       # builds/firmware-<VERSION>.bin
     tools/birdhouse.py monitor [--reset] [--timeout N] [--port P] [--log FILE]
                                                       # sleep-aware monitor (tools/monitor.py);
@@ -221,7 +225,47 @@ def firmware_version():
     return m.group(1) if m else "unknown"
 
 
+def parse_version(text):
+    """'X.Y.Z' -> (X, Y, Z) of ints, or None if not exactly three numbers."""
+    parts = text.split(".")
+    if len(parts) != 3 or not all(p.isdigit() for p in parts):
+        return None
+    return tuple(int(p) for p in parts)
+
+
+def bump_version(version, part):
+    """Next version after bumping major/minor/patch; resets lower parts."""
+    v = parse_version(version)
+    if v is None:
+        return None
+    major, minor, patch = v
+    if part == "major":
+        major, minor, patch = major + 1, 0, 0
+    elif part == "minor":
+        minor, patch = minor + 1, 0
+    else:  # patch
+        patch += 1
+    return f"{major}.{minor}.{patch}"
+
+
+def set_cmakelists_version(new_version):
+    """Rewrite only the VERSION argument of project(); return False on no match."""
+    path = os.path.join(ROOT, "CMakeLists.txt")
+    with open(path) as f:
+        text = f.read()
+    new_text, n = re.subn(r"(project\(\S+\s+VERSION\s+)[0-9.]+\)",
+                         rf"\g<1>{new_version})", text, count=1)
+    if n != 1:
+        return False
+    with open(path, "w") as f:
+        f.write(new_text)
+    return True
+
+
 def cmd_build(args):
+    if args.bump is not None and not args.release:
+        print("--bump only applies with --release", file=sys.stderr)
+        return 2
     env = dict(os.environ)
     env.setdefault("IDF_PATH", os.path.expanduser("~/.espressif/v6.1.1/esp-idf"))
     env.setdefault("IDF_TOOLS_PATH", os.path.expanduser("~/.espressif/tools"))
@@ -229,10 +273,33 @@ def cmd_build(args):
     if not os.path.isfile(ninja):
         print(f"ninja not found at {ninja}", file=sys.stderr)
         return 1
+    version = None
+    if args.release:
+        # Bump BEFORE building: the version is baked into the
+        # binary via esp_app_desc, and the SD updater skips an
+        # image whose embedded version matches the running one --
+        # so a release must never reuse the previous number. If
+        # the build then fails, CMakeLists.txt stays bumped and
+        # the next --release bumps again (a skipped number is
+        # harmless); the copy below only happens on success.
+        current = firmware_version()
+        version = bump_version(current, args.bump or "patch")
+        if version is None:
+            print(f"Cannot bump unrecognised version '{current}' in CMakeLists.txt; "
+                  "fix it by hand and retry", file=sys.stderr)
+            return 1
+        if not set_cmakelists_version(version):
+            print("Could not find a project() VERSION line in CMakeLists.txt", file=sys.stderr)
+            return 1
+        print(f"Bumping version {current} -> {version} in CMakeLists.txt")
     rc = popen_tee([ninja, "-C", "build"], cwd=ROOT, env=env)
-    if rc != 0 or not args.release:
+    if rc != 0:
+        if args.release:
+            print(f"Build failed; CMakeLists.txt is already bumped to {version} "
+                  "(no builds/ copy made)", file=sys.stderr)
         return rc
-    version = firmware_version()
+    if not args.release:
+        return 0
     dest_dir = os.path.join(ROOT, "builds")
     os.makedirs(dest_dir, exist_ok=True)
     dest = os.path.join(dest_dir, f"firmware-{version}.bin")
@@ -289,7 +356,7 @@ def cmd_time(args):
 def _config_schema():
     """Key -> expected JSON type, mirroring config_manager.c's loader."""
     return {
-        "firmware_id": str, "sample_interval_min": (int, float),
+        "card_id": str, "firmware_id": str, "sample_interval_min": (int, float),
         "timezone": str, "timestamp_mode": str, "sensor_columns": str,
         "include_deltas": bool, "humidity_averaging_enabled": bool,
         "humidity_average_samples": (int, float),
@@ -398,7 +465,7 @@ def interactive_menu():
         ("debug", "On-device debug console (needs debug_console: true)"),
         ("time", "Set the DS3231 RTC from this machine"),
         ("analyze", "CSV log dashboard"),
-        ("build", "Build only (add --release to also copy to builds/)"),
+        ("build", "Build only (--release bumps version and copies to builds/)"),
         ("ports", "List USB serial ports"),
         ("quit", "Exit"),
     ]
@@ -436,7 +503,10 @@ def main(argv):
 
     p = sub.add_parser("build", help="ninja build")
     p.add_argument("--release", action="store_true",
-                   help="also copy the image to builds/firmware-<VERSION>.bin")
+                   help="bump the version in CMakeLists.txt first, then build and "
+                        "copy the image to builds/firmware-<VERSION>.bin")
+    p.add_argument("--bump", choices=["major", "minor", "patch"], default=None,
+                   help="which part to bump with --release (default: patch)")
     p.set_defaults(func=cmd_build)
 
     p = sub.add_parser("flash", help="build + poll + flash (tools/flash.sh)")

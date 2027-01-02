@@ -4,6 +4,21 @@ All notable changes to the Birdhouse Climate Logger firmware are
 documented here. Versioning is semantic: MAJOR = breaking change,
 MINOR = new features, PATCH = bug fixes only.
 
+## [2.3.1] — 2027-01-01
+
+- **`firmware_id` renamed to `card_id`** in `config.json` (the value
+  is unchanged). Old `firmware_id` and `software_id` keys are still
+  honoured on load; the next save writes `card_id` only.
+- **SD-update diagnostics.** When no update candidate is found the
+  updater now logs it (and warns about any unrecognised `*.bin` in
+  the card root) instead of failing silently, so a misnamed file
+  is visible in the console log.
+- **Fix: new log file minted on every simulated-deep-sleep cycle.**
+  Power-on detection now uses the reset reason (`ESP_RST_POWERON`)
+  instead of the wake cause, so deep-sleep timer wakes and simulated
+  restarts append to the current log and only a true power-on mints
+  a new file.
+
 ## [2.3.0] — 2027-01-01
 
 - **Comments in `config.json`.** `//` line comments and

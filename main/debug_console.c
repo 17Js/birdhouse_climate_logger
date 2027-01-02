@@ -5,6 +5,7 @@
 #include "sd_card_manager.h"
 #include "esp_log.h"
 #include "esp_sleep.h"
+#include "esp_system.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include <ctype.h>
@@ -277,7 +278,7 @@ static void cmd_cat(const char *arg) {
 static void cmd_info(void) {
     const app_config_t *cfg = config_get();
     const sdmmc_card_t *card = sd_card_get_card();
-    printf("firmware_id:      %s\n"
+    printf("card_id:          %s\n"
            "hardware_id:      %s\n"
            "firmware_version: %s\n"
            "sample_interval:  %g min\n"
@@ -307,7 +308,7 @@ static void cmd_info(void) {
            "log_level_file:   %s\n"
            "wakeup_causes:    0x%lx%s\n"
            "sd_mounted:       %s%s\n",
-           cfg != NULL ? cfg->firmware_id : "(config not loaded)",
+           cfg != NULL ? cfg->card_id : "(config not loaded)",
            config_hardware_id(), config_firmware_version(),
            cfg != NULL ? cfg->sample_interval_min : 0.0,
            cfg != NULL ? cfg->timezone : "?", config_timezone_posix(),
@@ -335,7 +336,7 @@ static void cmd_info(void) {
            cfg != NULL ? cfg->log_level_serial : "?",
            cfg != NULL ? cfg->log_level_file : "?",
            (unsigned long)esp_sleep_get_wakeup_causes(),
-           (esp_sleep_get_wakeup_causes() & (1ULL << ESP_SLEEP_WAKEUP_TIMER)) ? " (deep-sleep timer)" : " (power-on/reset)",
+           (esp_reset_reason() == ESP_RST_POWERON) ? " (power-on)" : (esp_reset_reason() == ESP_RST_DEEPSLEEP) ? " (deep-sleep timer)" : (esp_reset_reason() == ESP_RST_SW) ? " (simulated deep sleep)" : " (other reset)",
            sd_card_is_mounted() ? "yes" : "no",
            card ? " (max freq " : "");
     if (card) {

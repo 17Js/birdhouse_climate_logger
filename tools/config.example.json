@@ -3,7 +3,7 @@
 // A missing or bad value falls back to its default.
 {
   // Identity and sampling
-  "firmware_id": "BIRDHOUSE-01",
+  "card_id": "BIRDHOUSE-01",
   "sample_interval_min": 60,  // minutes between samples (fractional ok)
   "timezone": "America/New_York",
 

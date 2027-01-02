@@ -181,8 +181,8 @@ static void maybe_set_time_from_serial(void) {
 void app_main(void)
 {
     uint32_t wake_causes = esp_sleep_get_wakeup_causes();
-    ESP_LOGI(TAG, "Starting Birdhouse Climate Logger (wakeup causes: 0x%lx)",
-             (unsigned long)wake_causes);
+    ESP_LOGI(TAG, "Starting Birdhouse Climate Logger (wakeup causes: 0x%lx, reset reason: %d)",
+             (unsigned long)wake_causes, (int)esp_reset_reason());
     if (wake_causes & (1ULL << ESP_SLEEP_WAKEUP_TIMER)) {
         ESP_LOGI(TAG, "Woke from deep-sleep timer");
     }
@@ -279,8 +279,8 @@ void app_main(void)
     } else if (config_load() == ESP_OK) {
         config_ok = true;
         const app_config_t *cfg = config_get();
-        ESP_LOGI(TAG, "Identity: FID=%s HID=%s version=%s interval=%g min timezone=%s (%s)",
-                 cfg->firmware_id, config_hardware_id(), config_firmware_version(),
+        ESP_LOGI(TAG, "Identity: CID=%s HID=%s version=%s interval=%g min timezone=%s (%s)",
+                 cfg->card_id, config_hardware_id(), config_firmware_version(),
                  cfg->sample_interval_min, cfg->timezone,
                  config_timezone_posix());
         /* SD firmware update: needs the card + config only, so

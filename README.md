@@ -137,18 +137,18 @@ Written only when missing or changed, so they don't wear the card:
 | :--- | :--- |
 | `_Firmware_v<X.Y.Z>` | The firmware version (from the top-level `CMakeLists.txt`) |
 | `_MAC_<12 hex digits>` | The chip's MAC address. **Previous** `_MAC_*` files are preserved, as a record of every device that has used the card. |
-| `_Card_ID_<firmware_id>` | The `firmware_id` from `config.json` (default `BIRDHOUSE-01`) |
+| `_Card_ID_<card_id>` | The `card_id` from `config.json` (default `BIRDHOUSE-01`) |
 
-Stale `_`-prefixed files from a previous firmware ID or
+Stale `_`-prefixed files from a previous card ID or
 version are deleted, except preserved `_MAC_*` files. The leading `_`
 makes them sort before `config.json`, `data/`, and `logs/`.
 
 ### Log files
 
-A **new log file on every power-on** (deep-sleep timer wakes append to the current one), under `data/`:
+A **new log file on every power-on** (deep-sleep timer wakes and simulated deep-sleep restarts append to the current one), under `data/`:
 
 ```
-<FIRMWARE_ID>_v<version>_YYYYMMDD_HHMMSS_<HARDWARE_ID>.csv
+<CARD_ID>_v<version>_YYYYMMDD_HHMMSS_<HARDWARE_ID>.csv
 ```
 
 `YYYYMMDD_HHMMSS` is the **UTC timestamp of the entry**, so files
@@ -226,7 +226,7 @@ log. Invalid or missing fields fall back to defaults.
 Comments are supported in `config.json`: `//` to end of line and `/* ... */` blocks are ignored by the firmware (and by `birdhouse config validate`). Files the firmware regenerates come with explanatory comments.
 ```json
 {
-  "firmware_id": "BIRDHOUSE-01",
+  "card_id": "BIRDHOUSE-01",
   "sample_interval_min": 0.25,
   "timezone": "America/New_York",
   "timestamp_mode": "both",
@@ -257,7 +257,7 @@ Comments are supported in `config.json`: `//` to end of line and `/* ... */` blo
 
 | Key | Type | Default | Meaning |
 | :--- | :--- | :--- | :--- |
-| `firmware_id` | string | `BIRDHOUSE-01` | Card/installation ID. Used in the `_Card_ID_*` file and log filenames. No `/ \ : * ? " < > \|`, control characters, or leading/trailing whitespace; max 31 chars. Changing it starts a new log file on the next wake (one is minted every wake anyway). |
+| `card_id` | string | `BIRDHOUSE-01` | Card/installation ID. Used in the `_Card_ID_*` file and log filenames. No `/ \ : * ? " < > \|`, control characters, or leading/trailing whitespace; max 31 chars. Changing it starts a new log file on the next wake. |
 | `sample_interval_min` | number | `1.0` | Minutes between samples; fractional values allowed (`0.5` = 30 s). Clamped to `0.05`–`1440`. |
 | `timezone` | string | `America/New_York` | IANA-style name from the built-in table (below) or a raw POSIX TZ string. Unknown names fall back to UTC. |
 | `timestamp_mode` | string | `"both"` | Timestamp column(s) in the data log: `"both"` (UTC + local), `"utc"`, or `"local"`. Invalid values keep `"both"`. The first line of each new log file records the choice. |
@@ -276,7 +276,7 @@ Comments are supported in `config.json`: `//` to end of line and `/* ... */` blo
 | `sd_fail_hold_sec` | number | `10` | Seconds to stay awake (USB up) after the SD card fails to mount (3 attempts, 2 s apart) before deep sleep. This is the fallback flashing window when there is no card to read the config from, so the built-in default of 10 applies even before any config loads. Clamped to `0`–`3600`. |
 | `log_level_serial` | string | `"info"` | Serial verbosity: `"none"`/`"error"`/`"warn"`/`"info"`/`"debug"`/`"verbose"`. |
 | `log_level_file` | string | `"warn"` | On-card error-log verbosity, same values. Cannot record levels above `log_level_serial`. |
-| `new_log_on_poweron` | bool | `true` | Mint a new log file on power-on (any non-timer wake, incl. reset); deep-sleep timer wakes append to the current file. `false` reuses the current file on every wake. Ignored when `custom_log_name` is non-blank. |
+| `new_log_on_poweron` | bool | `true` | Mint a new log file on a true power-on only; deep-sleep timer wakes and simulated deep-sleep restarts append to the current file. `false` reuses the current file on every wake. Ignored when `custom_log_name` is non-blank. |
 | `custom_log_name` | string | `""` (blank) | Optional log filename (basename only, e.g. `"birdhouse.csv"`). Blank = auto-generated names. Non-blank overrides everything: every wake appends to this one file. Path separators and FAT-illegal characters make it ignored. |
 | `active_log_READ_ONLY` | string | *(firmware-managed)* | Basename of the current log file. **Read-only** — editing it by hand has no effect. |
 | `debug_console` | bool | `false` | When `true`, after each sample the firmware blocks at an interactive serial debug console (`ls`/`tree`/`cat`/`info`/`config`/`time`) with the SD card still mounted and the load rail on, until `q` is typed. See [Debug console](#debug-console). |
@@ -291,7 +291,7 @@ POSIX TZ string (contains a digit, e.g. `EST5EDT,M3.2.0/2,M11.1.0/2`)
 is passed through as-is.
 
 Legacy keys from older builds are still honoured on load only:
-`software_id` (renamed to `firmware_id`) and `sample_interval_sec`
+`software_id` and `firmware_id` (both renamed to `card_id`) and `sample_interval_sec`
 (converted to minutes). Saves always write the current names.
 
 ## Debug console
@@ -420,6 +420,14 @@ IDF_TOOLS_PATH=/Users/adam/.espressif/tools \
 /Users/adam/.espressif/tools/ninja/1.12.1/ninja -C build
 ```
 
+For a release, use `tools/birdhouse.py build --release`: it bumps
+the patch version in `CMakeLists.txt` first (so the new number is
+baked into the binary -- the SD updater skips images whose embedded
+version matches the running one), builds, and copies the result to
+`builds/firmware-<VERSION>.bin`. `--bump minor` / `--bump major`
+choose a larger bump. Plain `build` changes no version and copies
+nothing.
+
 Because the device deep-sleeps between short wake cycles, the USB
 port disappears most of the time — "no port" almost always means
 "board is asleep", not "board is unplugged". Flash with
@@ -436,7 +444,7 @@ default 10 s, then applies).
 
 For field use, no USB needed. Copy a built app image to the
 card root as `firmware-<X.Y.Z>.bin` — no renaming needed (e.g.
-`cp build/birdhouse_climate_logger.bin firmware-2.3.0.bin` while
+`cp build/birdhouse_climate_logger.bin firmware-2.3.1.bin` while
 the card is in a reader). If several versioned files are
 present, the highest version wins (compared numerically, so
 `1.10.0` beats `1.9.0`). A legacy `firmware.bin` is used only
@@ -471,7 +479,7 @@ keep the editor closed (the log is still written).
 ## Versioning
 
 Semantic versioning, single source of truth: `VERSION` in the top-level
-`CMakeLists.txt` (currently `2.3.0`), surfaced at runtime via
+`CMakeLists.txt` (currently `2.3.1`), surfaced at runtime via
 `esp_app_desc()`.
 
 - **MAJOR** — breaking change (e.g. log/config format)

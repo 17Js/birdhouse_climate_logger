@@ -238,6 +238,32 @@ static bool find_firmware_candidate(char *out_path, size_t out_size,
     return false;
 }
 
+/* When no candidate was found, say so -- and name any *.bin file
+ * in the card root that did not match, so a misnamed image
+ * (e.g. birdhouse_climate_logger.bin, or firmware-2.3.1.bin.zip)
+ * shows up in the log instead of failing silently. */
+static void log_no_candidate(void) {
+    ESP_LOGI(TAG, "No firmware-<X.Y.Z>.bin or firmware.bin in card root; no update");
+    DIR *dir = opendir(SD_ROOT);
+    if (dir == NULL) return;
+    struct dirent *ent;
+    while ((ent = readdir(dir)) != NULL) {
+        if (ent->d_name[0] == '.') continue;
+        size_t len = strlen(ent->d_name);
+        if (len < 4 || !ci_equal(ent->d_name + len - 4, ".bin", 4)) continue;
+        semver_t ver;
+        if (parse_firmware_filename(ent->d_name, &ver)) continue;
+        if (ci_equal(ent->d_name, "firmware.bin", 12)) continue;
+        char full[MAX_FIRMWARE_PATH];
+        if (snprintf(full, sizeof(full), "%s/%s", SD_ROOT, ent->d_name) >= (int)sizeof(full))
+            continue;
+        struct stat st;
+        if (stat(full, &st) != 0 || !S_ISREG(st.st_mode)) continue;
+        ESP_LOGW(TAG, "Unrecognised %s in card root (expected firmware-<X.Y.Z>.bin); ignored", ent->d_name);
+    }
+    closedir(dir);
+}
+
 void ota_manager_init(void) {
     const esp_partition_t *running = esp_ota_get_running_partition();
     if (running == NULL) {
@@ -292,8 +318,10 @@ bool ota_manager_maybe_update(void) {
     char path[MAX_FIRMWARE_PATH];
     semver_t file_version = {0, 0, 0};
     bool has_file_version = false;
-    if (!find_firmware_candidate(path, sizeof(path), &file_version, &has_file_version))
+    if (!find_firmware_candidate(path, sizeof(path), &file_version, &has_file_version)) {
+        log_no_candidate();
         return false;
+    }
     struct stat st;
     if (stat(path, &st) != 0 || st.st_size <= 0) return false;
     const esp_partition_t *target = esp_ota_get_next_update_partition(NULL);

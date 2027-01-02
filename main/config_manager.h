@@ -6,14 +6,14 @@
 #include <stddef.h>
 
 #define CONFIG_PATH          "/sdcard/config.json"
-#define DEFAULT_FIRMWARE_ID  "BIRDHOUSE-01"
+#define DEFAULT_CARD_ID       "BIRDHOUSE-01"
 #define DEFAULT_TIMEZONE     "America/New_York"
-#define FIRMWARE_ID_MAX_LEN  31
+#define CARD_ID_MAX_LEN       31
 #define TIMEZONE_MAX_LEN     63
 #define ACTIVE_LOG_MAX_LEN   127
 
 typedef struct {
-    char firmware_id[FIRMWARE_ID_MAX_LEN + 1];
+    char card_id[CARD_ID_MAX_LEN + 1];
     /* Minutes between samples, fractional (0.5 = every 30 s).
      * Clamped to 0.05..1440 on load. */
     double sample_interval_min;
@@ -23,9 +23,10 @@ typedef struct {
     /* Current log file basename, informational only. Editing it in
      * config.json does nothing; see config_resolve_active_log(). */
     char active_log_read_only[ACTIVE_LOG_MAX_LEN + 1];
-    /* New log file on every power-on (default true); timer wakes
-     * append to the current file. Ignored when custom_log_name
-     * is set. */
+    /* New log file on every power-on (default true); every other
+     * wake (deep-sleep timer wakes and simulated deep-sleep
+     * restarts) appends to the current file. Ignored when
+     * custom_log_name is set. */
     bool new_log_on_poweron;
     /* Optional fixed log filename (basename only). Blank means
      * auto-generated names. */
