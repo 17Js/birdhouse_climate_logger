@@ -60,6 +60,9 @@ static int semver_cmp(const semver_t *a, const semver_t *b) {
 
 static bool ci_equal(const char *a, const char *b, size_t n) {
     for (size_t i = 0; i < n; i++) {
+        /* Never read past a NUL: a short name must fail, not be
+         * compared against whatever bytes follow it. */
+        if (a[i] == '\0' || b[i] == '\0') return false;
         char ca = a[i], cb = b[i];
         if (ca >= 'A' && ca <= 'Z') ca = (char)(ca - 'A' + 'a');
         if (cb >= 'A' && cb <= 'Z') cb = (char)(cb - 'A' + 'a');
@@ -135,8 +138,12 @@ static bool scan_segment_for_app_desc(FILE *f, uint32_t remaining, semver_t *out
                     char ver[33];
                     memcpy(ver, window + i + 16, 32);
                     ver[32] = '\0';
-                    if (memchr(ver, '\0', 32) == NULL) return false;
-                    return parse_semver(ver, out);
+                    /* A magic hit whose version field is not a valid
+                     * semver is payload data, not the descriptor:
+                     * keep scanning instead of giving up. */
+                    if (memchr(ver, '\0', 32) != NULL && parse_semver(ver, out))
+                        return true;
+                    continue;
                 }
                 /* Descriptor straddles the chunk boundary: read
                  * the shortfall straight from the file and
@@ -419,6 +426,7 @@ bool ota_manager_maybe_update(void) {
     fclose(f);
     if (esp_ota_end(handle) != ESP_OK) {
         ESP_LOGE(TAG, "esp_ota_end failed (image validation); leaving %s in place", path);
+        esp_ota_abort(handle);
         return false;
     }
     if (esp_ota_set_boot_partition(target) != ESP_OK) {

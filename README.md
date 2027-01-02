@@ -117,16 +117,16 @@ firmware writes a default `config.json` if none exists.
 
 ```
 /sdcard/
-├── _Firmware_v2.1.0          extensionless identity files (see below)
+├── _Firmware_v2.5.0          extensionless identity files (see below)
 ├── _MAC_10003BDCB594
 ├── _Card_ID_BIRDHOUSE-01
 ├── config.json
 ├── firmware-<X.Y.Z>.bin    optional: pending SD firmware update (see below)
 ├── data/
-│   ├── BIRDHOUSE-01_v2.1.0_20261227_060726_ESP32C3-10003BDCB594.csv  (one per power-on)
+│   ├── BIRDHOUSE-01_v2.5.0_20261227_060726_ESP32C3-10003BDCB594.csv  (one per power-on)
 │   └── analyze.py            on-card copy of tools/analyze.py
 └── logs/
-    └── errors_v2.1.0_ESP32C3-10003BDCB594.log  error/warning log (created on first error)
+    └── errors_v2.5.0_ESP32C3-10003BDCB594.log  error/warning log (created on first error)
 ```
 
 ### Identity files (SD root)
@@ -183,7 +183,7 @@ A `#` comment line noting the timestamp basis, then a header row,
 then one row per wake:
 
 ```
-# Birdhouse Climate Logger | timestamps: utc+local (America/New_York / EST5EDT,M3.2.0/2,M11.1.0/2) | firmware v2.1.0 | ESP32C3-10003BDCB594
+# Birdhouse Climate Logger | timestamps: utc+local (America/New_York / EST5EDT,M3.2.0/2,M11.1.0/2) | firmware v2.5.0 | ESP32C3-10003BDCB594
 timestamp_utc,timestamp_local,sht41_temperature_c,sht41_humidity_rh,bme280_temperature_c,bme280_humidity_rh,bme280_pressure_atm,battery_voltage,timestamp_fallback
 2026-12-27 06:07:26,2026-12-27 01:07:26,22.74,43.15,22.61,36.43,0.9915,4.51,0
 ```
@@ -248,9 +248,10 @@ Comments are supported in `config.json`: `//` to end of line and `/* ... */` blo
   "log_level_file": "warn",
   "new_log_on_poweron": true,
   "custom_log_name": "",
-  "active_log_READ_ONLY": "BIRDHOUSE-01_v2.1.0_20261227_060726_ESP32C3-10003BDCB594.csv",
+  "active_log_READ_ONLY": "BIRDHOUSE-01_v2.5.0_20261227_060726_ESP32C3-10003BDCB594.csv",
   "debug_console": false,
   "simulated_deep_sleep": false,
+  "status_led_indicators": true,
   "error_log_max_bytes": 65536
 }
 ```
@@ -270,12 +271,12 @@ Comments are supported in `config.json`: `//` to end of line and `/* ... */` blo
 | `temperature_unit` | string | `"celsius"` | Temperature column unit and suffix: `"celsius"` (`*_temperature_c`) or `"fahrenheit"` (`*_temperature_f`; deltas scale by 9/5, no offset). Fusion is always computed in °C. Invalid values keep the previous setting. |
 | `pressure_unit` | string | `"atm"` | Pressure column unit and suffix: `"hpa"`, `"kpa"`, `"atm"`, or `"pa"` (1 atm = 101325 Pa). Decimals follow the unit: atm 4, hPa/kPa 2, Pa integer. Invalid values keep the previous setting. |
 | `sd_firmware_update` | bool | `true` | Apply SD firmware updates (see Building and flashing): a `firmware-<X.Y.Z>.bin` in the card root (highest version wins) or a legacy `firmware.bin`. `false` disables them; USB flashing is unaffected. |
-| `min_battery_voltage` | number | `3.5` | Battery shutoff threshold in volts. Below this, the cycle is abandoned without writing anything (checked after mount, before `config.json` is loaded, and again under load before each data write); an unreadable ADC read also blocks writes. `0` disables the check. Clamped to `0`–`4.2`. Sized for the XC6206 (assumed 3.3 V variant; package marking digit `3` + `K`): dropout is low (250 mV typ @ 100 mA for the 3.0 V type), so 3.5 V keeps the output above the ESP32-C3/SD 2.7 V floor even out of regulation. The ~200 mA guaranteed current limit is the tighter constraint -- ESP + SD bursts can exceed it at any input voltage, so measure the 3.3 V rail during writes if logs go missing at high voltage. If your variant is not 3.3 V, re-derive this from its datasheet dropout chart. |
+| `min_battery_voltage` | number | `3.5` | Battery shutoff threshold in volts. Below this, the cycle is abandoned without writing anything (checked after mount, before `config.json` is loaded, and again under load before each data write); an unreadable ADC read also blocks writes. `0` disables the check. Out-of-range values are rejected and the previous/default value is kept (the pre-load battery guard uses the same rule). Sized for the XC6206 (assumed 3.3 V variant; package marking digit `3` + `K`): dropout is low (250 mV typ @ 100 mA for the 3.0 V type), so 3.5 V keeps the output above the ESP32-C3/SD 2.7 V floor even out of regulation. The ~200 mA guaranteed current limit is the tighter constraint -- ESP + SD bursts can exceed it at any input voltage, so measure the 3.3 V rail during writes if logs go missing at high voltage. If your variant is not 3.3 V, re-derive this from its datasheet dropout chart. |
 | `wait_for_time_sync` | bool | `false` | When `true`, the device blocks at a serial time-set prompt on boot. Cleared automatically after a successful set or a `c` keypress. |
 | `awake_hold_sec` | number | `5` | Seconds to stay awake (USB up) after each cycle before deep sleep — a programming window so flashing doesn't race a sub-second wake. Clamped to `0`–`3600`. |
 | `sd_fail_hold_sec` | number | `10` | Seconds to stay awake (USB up) after the SD card fails to mount (3 attempts, 2 s apart) before deep sleep. This is the fallback flashing window when there is no card to read the config from, so the built-in default of 10 applies even before any config loads. Clamped to `0`–`3600`. |
 | `log_level_serial` | string | `"info"` | Serial verbosity: `"none"`/`"error"`/`"warn"`/`"info"`/`"debug"`/`"verbose"`. |
-| `log_level_file` | string | `"warn"` | On-card error-log verbosity, same values. Cannot record levels above `log_level_serial`. |
+| `log_level_file` | string | `"warn"` | On-card error-log verbosity, same values. Independent of `log_level_serial`: the serial level gates the console, this one gates the file (the global log level is the more verbose of the two). |
 | `new_log_on_poweron` | bool | `true` | Mint a new log file on a true power-on only; deep-sleep timer wakes and simulated deep-sleep restarts append to the current file. `false` reuses the current file on every wake. Ignored when `custom_log_name` is non-blank. |
 | `custom_log_name` | string | `""` (blank) | Optional log filename (basename only, e.g. `"birdhouse.csv"`). Blank = auto-generated names. Non-blank overrides everything: every wake appends to this one file. Path separators and FAT-illegal characters make it ignored. |
 | `active_log_READ_ONLY` | string | *(firmware-managed)* | Basename of the current log file. **Read-only** — editing it by hand has no effect. |
@@ -308,11 +309,11 @@ and confined to `/sdcard` (relative paths are relative to `/sdcard`).
 debug> tree
 /sdcard
   - _Card_ID_BIRDHOUSE-01
-  - _Firmware_v2.1.0
+  - _Firmware_v2.5.0
   - _MAC_10003BDCB594
   - config.json
   d data
-    - BIRDHOUSE-01_v2.1.0_20261227_060726_ESP32C3-10003BDCB594.csv
+    - BIRDHOUSE-01_v2.5.0_20261227_060726_ESP32C3-10003BDCB594.csv
     - analyze.py
   d logs
     - errors_v<version>_<HARDWARE_ID>.log
@@ -445,7 +446,7 @@ default 10 s, then applies).
 
 For field use, no USB needed. Copy a built app image to the
 card root as `firmware-<X.Y.Z>.bin` — no renaming needed (e.g.
-`cp build/birdhouse_climate_logger.bin firmware-2.3.1.bin` while
+`cp build/birdhouse_climate_logger.bin firmware-2.5.0.bin` while
 the card is in a reader). If several versioned files are
 present, the highest version wins (compared numerically, so
 `1.10.0` beats `1.9.0`). A legacy `firmware.bin` is used only
@@ -480,7 +481,7 @@ keep the editor closed (the log is still written).
 ## Versioning
 
 Semantic versioning, single source of truth: `VERSION` in the top-level
-`CMakeLists.txt` (currently `2.3.1`), surfaced at runtime via
+`CMakeLists.txt` (currently `2.5.0`), surfaced at runtime via
 `esp_app_desc()`.
 
 - **MAJOR** — breaking change (e.g. log/config format)

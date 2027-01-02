@@ -12,6 +12,7 @@
 #include <errno.h>
 #include <unistd.h>
 #include <time.h>
+#include <math.h>
 #include <dirent.h>
 #include <sys/stat.h>
 
@@ -171,14 +172,23 @@ static const char *json_skip_value(const char *p) {
     p = json_skip_ws(p);
     if (*p == '"') return json_skip_string(p);
     if (*p == '{' || *p == '[') {
-        char close = (*p == '{') ? '}' : ']';
+        /* Stack of expected closers: a single depth counter cannot
+         * tell { from [, so {"a":[1} would be mis-skipped. */
+        char stack[32];
         int depth = 0;
+        stack[depth++] = (*p == '{') ? '}' : ']';
+        p++;
         while (*p) {
             if (*p == '"') { p = json_skip_string(p); if (p == NULL) return NULL; continue; }
-            if (*p == '{' || *p == '[') depth++;
-            else if (*p == '}' || *p == ']') {
-                if (--depth == 0 && *p == close) return p + 1;
-                if (depth < 0) return NULL;
+            if (*p == '{') {
+                if (depth >= (int)sizeof(stack)) return NULL;
+                stack[depth++] = '}';
+            } else if (*p == '[') {
+                if (depth >= (int)sizeof(stack)) return NULL;
+                stack[depth++] = ']';
+            } else if (*p == '}' || *p == ']') {
+                if (--depth < 0 || *p != stack[depth]) return NULL;
+                if (depth == 0) return p + 1;
             }
             p++;
         }
@@ -230,6 +240,22 @@ static int json_get_string(const char *buf, const char *key, char *out, size_t o
                 case 'b': c = '\b'; p += 2; break;
                 case 'f': c = '\f'; p += 2; break;
                 case '/': case '\\': case '"': c = p[1]; p += 2; break;
+                case 'u': {
+                    /* \uXXXX: decode ASCII (the schema is ASCII);
+                     * non-ASCII becomes '?', matching json_key_matches. */
+                    unsigned v = 0; bool hex_ok = true;
+                    for (int i = 0; i < 4; i++) {
+                        char h = p[2 + i]; unsigned d;
+                        if (h >= '0' && h <= '9') d = (unsigned)(h - '0');
+                        else if (h >= 'a' && h <= 'f') d = (unsigned)(h - 'a' + 10);
+                        else if (h >= 'A' && h <= 'F') d = (unsigned)(h - 'A' + 10);
+                        else { hex_ok = false; break; }
+                        v = (v << 4) | d;
+                    }
+                    if (hex_ok) { c = (char)(v < 128 ? v : '?'); p += 6; }
+                    else { c = 'u'; p += 2; } /* malformed: keep 'u' */
+                    break;
+                }
                 default:  c = p[1]; p += 2; break; /* unknown escape: keep char */
             }
         } else {
@@ -246,17 +272,33 @@ static int json_get_string(const char *buf, const char *key, char *out, size_t o
 static int json_get_number(const char *buf, const char *key, double *out) {
     const char *p = json_find_value(buf, key);
     if (p == NULL) return 0;
+    /* JSON numbers only: strtod() also accepts hex floats and
+     * 'inf'/'nan', which are not valid JSON. */
+    if ((p[0] == '0' && (p[1] == 'x' || p[1] == 'X')) ||
+        (p[0] != '-' && p[0] != '.' && (p[0] < '0' || p[0] > '9')))
+        return 0;
     char *end = NULL;
     double v = strtod(p, &end);
-    if (end == p) return 0;
+    if (end == p || !isfinite(v)) return 0; /* NaN/inf/overflow rejected */
+    /* The number must end at a JSON delimiter, not mid-token:
+     * '3.5abc' must not be read as 3.5. */
+    if (*end != '\0' && *end != ',' && *end != '}' && *end != ']' &&
+        *end != ' ' && *end != '\t' && *end != '\n' && *end != '\r')
+        return 0;
     *out = v;
     return 1;
 }
+static bool json_delim_after(const char *p) {
+    return *p == '\0' || *p == ',' || *p == '}' || *p == ']' ||
+           *p == ' ' || *p == '\t' || *p == '\n' || *p == '\r';
+}
+
 static int json_get_bool(const char *buf, const char *key, bool *out) {
     const char *p = json_find_value(buf, key);
     if (p == NULL) return 0;
-    if (strncmp(p, "true", 4) == 0) { *out = true; return 1; }
-    if (strncmp(p, "false", 5) == 0) { *out = false; return 1; }
+    /* Whole token only: 'truex' must not parse as true. */
+    if (strncmp(p, "true", 4) == 0 && json_delim_after(p + 4)) { *out = true; return 1; }
+    if (strncmp(p, "false", 5) == 0 && json_delim_after(p + 5)) { *out = false; return 1; }
     return 0;
 }
 
@@ -337,7 +379,7 @@ static char *read_config_text(void) {
 }
 
 double config_sample_interval_min(void) {
-    return s_config.sample_interval_min;
+    return s_loaded ? s_config.sample_interval_min : DEEP_SLEEP_DURATION_MIN;
 }
 
 float config_min_battery_voltage(void) {
@@ -361,7 +403,7 @@ float config_peek_min_battery_voltage(void) {
 }
 
 uint32_t config_awake_hold_sec(void) {
-    return s_config.awake_hold_sec;
+    return s_loaded ? s_config.awake_hold_sec : 5; /* dev-friendly default, as in config_set_defaults */
 }
 
 bool config_new_log_on_poweron(void) {
@@ -555,6 +597,27 @@ const char *config_firmware_version(void) {
     return s_firmware_version;
 }
 
+/* Write a JSON string literal with '"' and '\' escaped and
+ * control characters emitted as \u00XX, so a value that came
+ * from a hand-edited file (or from a decoded escape) can never
+ * break out of its quotes and corrupt the file on the next save. */
+static void write_json_string(FILE *f, const char *v) {
+    fputc('"', f);
+    for (const unsigned char *q = (const unsigned char *)v; *q; q++) {
+        switch (*q) {
+            case '"':  fputs("\\\"", f); break;
+            case '\\': fputs("\\\\", f); break;
+            case '\n': fputs("\\n", f); break;
+            case '\r': fputs("\\r", f); break;
+            case '\t': fputs("\\t", f); break;
+            default:
+                if (*q < 0x20) fprintf(f, "\\u%04x", *q);
+                else fputc(*q, f);
+        }
+    }
+    fputc('"', f);
+}
+
 esp_err_t config_save(void) {
     /* Write to a temp file, then rename: a power cut mid-write cannot
      * leave a truncated config.json behind. */
@@ -565,15 +628,16 @@ esp_err_t config_save(void) {
         return ESP_FAIL;
     }
     fprintf(f, "// Birdhouse Climate Logger configuration.\n// Edit the values below; // and /* */ comments are ignored.\n// A missing or bad value falls back to its default.\n");
-    fprintf(f, "{\n  \"card_id\": \"%s\",\n  \"sample_interval_min\": %g,\n  \"timezone\": \"%s\",\n  \"wait_for_time_sync\": %s,\n  \"awake_hold_sec\": %u,\n  \"sd_fail_hold_sec\": %u,\n  \"log_level_serial\": \"%s\",\n  \"log_level_file\": \"%s\"", 
-            s_config.card_id, s_config.sample_interval_min,
-            s_config.timezone, s_config.wait_for_time_sync ? "true" : "false",
-            (unsigned int)s_config.awake_hold_sec,
-            (unsigned int)s_config.sd_fail_hold_sec,
-            s_config.log_level_serial, s_config.log_level_file);
+    fprintf(f, "{\n  \"card_id\": "); write_json_string(f, s_config.card_id);
+    fprintf(f, ",\n  \"sample_interval_min\": %g,\n  \"timezone\": ", (double)s_config.sample_interval_min);
+    write_json_string(f, s_config.timezone);
+    fprintf(f, ",\n  \"wait_for_time_sync\": %s,\n  \"awake_hold_sec\": %u,\n  \"sd_fail_hold_sec\": %u,\n  \"log_level_serial\": ", s_config.wait_for_time_sync ? "true" : "false",
+            (unsigned int)s_config.awake_hold_sec, (unsigned int)s_config.sd_fail_hold_sec);
+    write_json_string(f, s_config.log_level_serial);
+    fprintf(f, ",\n  \"log_level_file\": "); write_json_string(f, s_config.log_level_file);
     fprintf(f, ",\n// Display: which timestamps and sensor columns go in the CSV log.");
-    fprintf(f, "\n  \"timestamp_mode\": \"%s\"", s_config.timestamp_mode);
-    fprintf(f, ",\n  \"sensor_columns\": \"%s\"", s_config.sensor_columns);
+    fprintf(f, "\n  \"timestamp_mode\": "); write_json_string(f, s_config.timestamp_mode);
+    fprintf(f, ",\n  \"sensor_columns\": "); write_json_string(f, s_config.sensor_columns);
     fprintf(f, ",\n  \"include_deltas\": %s", s_config.include_deltas ? "true" : "false");
     fprintf(f, ",\n// Humidity: averaging, manual offsets, and one-shot calibration.\n// Set calibrate_humidity true only with both sensors side by side; it clears itself after one wake.");
     fprintf(f, "\n  \"humidity_averaging_enabled\": %s,\n  \"humidity_average_samples\": %u,\n  \"sht41_humidity_offset_rh\": %g,\n  \"bme280_humidity_offset_rh\": %g,\n  \"calibrate_humidity\": %s",
@@ -583,12 +647,17 @@ esp_err_t config_save(void) {
             (double)s_config.bme280_humidity_offset_rh,
             s_config.calibrate_humidity ? "true" : "false");
     fprintf(f, ",\n// Logged units (converted at CSV write time only).");
-    fprintf(f, "\n  \"temperature_unit\": \"%s\",\n  \"pressure_unit\": \"%s\",\n  \"sd_firmware_update\": %s", s_config.temperature_unit, s_config.pressure_unit, s_config.sd_firmware_update ? "true" : "false");
+    fprintf(f, "\n  \"temperature_unit\": "); write_json_string(f, s_config.temperature_unit);
+    fprintf(f, ",\n  \"pressure_unit\": "); write_json_string(f, s_config.pressure_unit);
+    fprintf(f, ",\n  \"sd_firmware_update\": %s", s_config.sd_firmware_update ? "true" : "false");
     fprintf(f, ",\n// Battery shutoff: skip the cycle below this voltage; 0 disables.");
     fprintf(f, "\n  \"min_battery_voltage\": %g", (double)s_config.min_battery_voltage);
     fprintf(f, ",\n  \"error_log_max_bytes\": %u", (unsigned int)s_config.error_log_max_bytes);
     fprintf(f, ",\n// Log files and the serial debug console.");
-    fprintf(f, "\n  \"new_log_on_poweron\": %s,\n  \"custom_log_name\": \"%s\",\n  \"active_log_READ_ONLY\": \"%s\",\n  \"debug_console\": %s,\n  \"simulated_deep_sleep\": %s,\n  \"status_led_indicators\": %s", s_config.new_log_on_poweron ? "true" : "false", s_config.custom_log_name, s_config.active_log_read_only, s_config.debug_console ? "true" : "false", s_config.simulated_deep_sleep ? "true" : "false", s_config.status_led_indicators ? "true" : "false");
+    fprintf(f, "\n  \"new_log_on_poweron\": %s,\n  \"custom_log_name\": ", s_config.new_log_on_poweron ? "true" : "false");
+    write_json_string(f, s_config.custom_log_name);
+    fprintf(f, ",\n  \"active_log_READ_ONLY\": "); write_json_string(f, s_config.active_log_read_only);
+    fprintf(f, ",\n  \"debug_console\": %s,\n  \"simulated_deep_sleep\": %s,\n  \"status_led_indicators\": %s", s_config.debug_console ? "true" : "false", s_config.simulated_deep_sleep ? "true" : "false", s_config.status_led_indicators ? "true" : "false");
     /* active_log_READ_ONLY is firmware-managed: it records the
      * current log file, but editing it by hand has no effect --
      * files are minted/reused per new_log_on_poweron and
@@ -656,15 +725,18 @@ esp_err_t config_load(void) {
      * written by earlier firmware keep working; the next
      * config_save() writes "card_id" only. */
     char fid[CARD_ID_MAX_LEN + 1];
-    if (json_get_string(buf, "card_id", fid, sizeof(fid)) ||
-        json_get_string(buf, "firmware_id", fid, sizeof(fid)) ||
-        json_get_string(buf, "software_id", fid, sizeof(fid))) {
+    /* Try each key in order and use the first *valid* one: a
+     * present-but-invalid card_id must not shadow a valid legacy
+     * firmware_id/software_id. */
+    static const char *id_keys[] = { "card_id", "firmware_id", "software_id" };
+    for (size_t ki = 0; ki < sizeof(id_keys) / sizeof(id_keys[0]); ki++) {
+        if (!json_get_string(buf, id_keys[ki], fid, sizeof(fid))) continue;
         if (card_id_is_valid(fid)) {
             snprintf(s_config.card_id, sizeof(s_config.card_id), "%s", fid);
-        } else {
-            ESP_LOGW(TAG, "Invalid card_id '%s' in %s; keeping '%s'",
-                     fid, CONFIG_PATH, s_config.card_id);
+            break;
         }
+        ESP_LOGW(TAG, "Invalid %s '%s' in %s; trying next key",
+                 id_keys[ki], fid, CONFIG_PATH);
     }
     /* Canonical unit is MINUTES: "sample_interval_min" (fractional,
      * e.g. 0.25 = every 15 s). The old "sample_interval_sec" key is
@@ -760,10 +832,21 @@ esp_err_t config_load(void) {
         s_config.sd_firmware_update = sd_update;
     }
     char alog[ACTIVE_LOG_MAX_LEN + 1];
-    /* Current name first, legacy "active_log" as a load-only alias. */
+    /* Current name first, legacy "active_log" as a load-only alias.
+     * It is a bare filename under /sdcard/data: reject separators
+     * and quote/backslash/control characters so a hand edit cannot
+     * steer writes elsewhere or corrupt the next config_save(). */
     if (json_get_string(buf, "active_log_READ_ONLY", alog, sizeof(alog)) ||
         json_get_string(buf, "active_log", alog, sizeof(alog))) {
-        snprintf(s_config.active_log_read_only, sizeof(s_config.active_log_read_only), "%s", alog);
+        bool alog_bad = false;
+        for (const char *q = alog; *q; q++) {
+            if ((unsigned char)*q < 0x21 || *q == '"' || *q == '\\' || *q == '/') { alog_bad = true; break; }
+        }
+        if (alog_bad) {
+            ESP_LOGW(TAG, "Invalid active_log_READ_ONLY '%s'; ignoring it", alog);
+        } else {
+            snprintf(s_config.active_log_read_only, sizeof(s_config.active_log_read_only), "%s", alog);
+        }
     }
     bool nlp = true;
     if (json_get_bool(buf, "new_log_on_poweron", &nlp)) {
@@ -820,11 +903,25 @@ esp_err_t config_load(void) {
     if (json_get_bool(buf, "simulated_deep_sleep", &sim_sleep)) {
         s_config.simulated_deep_sleep = sim_sleep;
     }
+    /* Validate against the known levels instead of copying raw:
+     * an unvalidated value would be written back verbatim by
+     * config_save() and could inject quotes into the JSON. */
+    static const char *level_names[] = { "none", "error", "warn", "warning", "info", "debug", "verbose" };
     char lvl[16];
-    if (json_get_string(buf, "log_level_serial", lvl, sizeof(lvl)) && lvl[0])
-        snprintf(s_config.log_level_serial, sizeof(s_config.log_level_serial), "%s", lvl);
-    if (json_get_string(buf, "log_level_file", lvl, sizeof(lvl)) && lvl[0])
-        snprintf(s_config.log_level_file, sizeof(s_config.log_level_file), "%s", lvl);
+    if (json_get_string(buf, "log_level_serial", lvl, sizeof(lvl)) && lvl[0]) {
+        bool ok = false;
+        for (size_t i = 0; i < sizeof(level_names) / sizeof(level_names[0]); i++)
+            if (strcasecmp(lvl, level_names[i]) == 0) ok = true;
+        if (ok) snprintf(s_config.log_level_serial, sizeof(s_config.log_level_serial), "%s", lvl);
+        else ESP_LOGW(TAG, "Invalid log_level_serial '%s'; keeping '%s'", lvl, s_config.log_level_serial);
+    }
+    if (json_get_string(buf, "log_level_file", lvl, sizeof(lvl)) && lvl[0]) {
+        bool ok = false;
+        for (size_t i = 0; i < sizeof(level_names) / sizeof(level_names[0]); i++)
+            if (strcasecmp(lvl, level_names[i]) == 0) ok = true;
+        if (ok) snprintf(s_config.log_level_file, sizeof(s_config.log_level_file), "%s", lvl);
+        else ESP_LOGW(TAG, "Invalid log_level_file '%s'; keeping '%s'", lvl, s_config.log_level_file);
+    }
     /* One-time validation summary: one line per field that
      * was defaulted, clamped, or read from a legacy key, so a bad
      * hand edit is visible at boot instead of silently ignored. */
@@ -915,21 +1012,26 @@ esp_err_t config_ensure_identity_files(void) {
     /* Remove stale identity files left by a previous firmware ID
      * or firmware version (e.g. renaming BIRDHOUSE-01 ->
      * HOMEKITCHEN-01 used to leave "_Card_ID_BIRDHOUSE-01" behind,
-     * and upgrading left "_Firmware_v1.2.0" behind). Identity
-     * files are the "_"-prefixed regular files in
-     * the SD root, so any such file that is not one of the three
-     * just written is stale and is deleted -- EXCEPT "_MAC_"
-     * files. Those are a provenance record of every device that
-     * has ever used this card, so previous hardware numbers are
-     * preserved, not deleted. */
+     * and upgrading left "_Firmware_v1.2.0" behind). Only
+     * files matching a known identity pattern ("_Firmware_v*",
+     * "_Card_ID_*", legacy "Card_ID_*", "_MAC_*") that are not
+     * one of the three just written are stale and deleted --
+     * other "_"-prefixed user files are left alone. EXCEPT
+     * "_MAC_" files: those are a provenance record of every
+     * device that has ever used this card, so previous hardware
+     * numbers are preserved, not deleted. */
     DIR *dir = opendir("/sdcard");
     if (dir != NULL) {
         struct dirent *ent;
         while ((ent = readdir(dir)) != NULL) {
-            if (!(ent->d_name[0] == '_' && ent->d_name[1] != '\0') &&
-                strncmp(ent->d_name, "Card_ID_", 8) != 0) continue;
-            /* The second clause only catches pre-underscore "Card_ID_"
-             * files left on old cards; new files are "_Card_ID_". */
+            /* Only ever delete files matching a known identity
+             * pattern. A blanket "_"-prefix rule also deleted
+             * user files such as _notes.txt or _backup.bin.
+             * "Card_ID_" catches pre-underscore files from old cards. */
+            if (strncmp(ent->d_name, "_Firmware_v", 11) != 0 &&
+                strncmp(ent->d_name, "_Card_ID_", 9) != 0 &&
+                strncmp(ent->d_name, "Card_ID_", 8) != 0 &&
+                strncmp(ent->d_name, "_MAC_", 5) != 0) continue;
             bool current = false;
             for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++) {
                 if (strcmp(ent->d_name, files[i].name) == 0) { current = true; break; }

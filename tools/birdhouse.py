@@ -356,7 +356,8 @@ def cmd_time(args):
 def _config_schema():
     """Key -> expected JSON type, mirroring config_manager.c's loader."""
     return {
-        "card_id": str, "firmware_id": str, "sample_interval_min": (int, float),
+        "card_id": str, "firmware_id": str, "software_id": str,
+        "sample_interval_min": (int, float), "sample_interval_sec": (int, float),
         "timezone": str, "timestamp_mode": str, "sensor_columns": str,
         "include_deltas": bool, "humidity_averaging_enabled": bool,
         "humidity_average_samples": (int, float),
@@ -366,7 +367,7 @@ def _config_schema():
         "wait_for_time_sync": bool, "awake_hold_sec": (int, float),
         "sd_fail_hold_sec": (int, float), "log_level_serial": str,
         "log_level_file": str, "new_log_on_poweron": bool,
-        "custom_log_name": str, "active_log_READ_ONLY": str,
+        "custom_log_name": str, "active_log_READ_ONLY": str, "active_log": str,
         "debug_console": bool, "status_led_indicators": bool,
         "simulated_deep_sleep": bool,
         "error_log_max_bytes": (int, float),
@@ -431,6 +432,32 @@ def cmd_config_validate(args):
             ok = isinstance(value, expected)
         if not ok:
             problems.append(f"{key}: expected {expected}, got {type(value).__name__}")
+    # Enum and range checks mirroring the firmware loader (which
+    # clamps/rejects out-of-range values, so flagging them here
+    # catches hand edits before they hit the card). Numeric
+    # checks skip bools, which are ints in Python.
+    _enums = {
+        "timestamp_mode": {"both", "utc", "local"},
+        "sensor_columns": {"both", "sht41", "bme280", "fused"},
+        "temperature_unit": {"celsius", "c", "fahrenheit", "f"},
+        "pressure_unit": {"hpa", "kpa", "atm", "pa"},
+        "log_level_serial": {"none", "error", "warn", "warning", "info", "debug", "verbose"},
+        "log_level_file": {"none", "error", "warn", "warning", "info", "debug", "verbose"},
+    }
+    _ranges = {
+        "sample_interval_min": (0.05, 1440), "awake_hold_sec": (0, 3600),
+        "sd_fail_hold_sec": (0, 3600), "min_battery_voltage": (0, 4.2),
+        "humidity_average_samples": (1, 10),
+        "sht41_humidity_offset_rh": (-20, 20), "bme280_humidity_offset_rh": (-20, 20),
+        "error_log_max_bytes": (4096, 1048576),
+    }
+    for key, allowed in _enums.items():
+        if isinstance(cfg.get(key), str) and cfg[key].lower() not in allowed:
+            problems.append(f"{key}: expected one of {sorted(allowed)}, got {cfg[key]!r}")
+    for key, (lo, hi) in _ranges.items():
+        v = cfg.get(key)
+        if isinstance(v, (int, float)) and not isinstance(v, bool) and not (lo <= v <= hi):
+            problems.append(f"{key}: expected {lo}..{hi}, got {v!r}")
     unknown = sorted(set(cfg) - set(_config_schema()))
     if problems:
         print(f"INVALID {path}:")

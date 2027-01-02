@@ -136,7 +136,17 @@ esp_err_t ds3231_get_time(struct tm *tm) {
 
     tm->tm_sec  = bcd_to_decimal(data[0] & 0x7F);
     tm->tm_min  = bcd_to_decimal(data[1]);
-    tm->tm_hour = bcd_to_decimal(data[2] & 0x3F);
+    /* Hour register bit 6 selects 12-hour mode (bit 5 = PM).
+     * Most modules are left in 24-hour mode, but masking with
+     * 0x3F would keep the PM bit and decode PM hours as 32+;
+     * convert properly when 12-hour mode is set instead. */
+    if (data[2] & 0x40) {
+        int h12 = bcd_to_decimal(data[2] & 0x1F);
+        tm->tm_hour = (data[2] & 0x20) ? (h12 == 12 ? 12 : h12 + 12)
+                                        : (h12 == 12 ? 0 : h12);
+    } else {
+        tm->tm_hour = bcd_to_decimal(data[2] & 0x3F);
+    }
     tm->tm_mday = bcd_to_decimal(data[4]);
     /* Bit 7 of the month register is the century flag, not part of
      * the BCD month: masking it is required or a century-flagged

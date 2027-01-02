@@ -4,6 +4,43 @@ All notable changes to the Birdhouse Climate Logger firmware are
 documented here. Versioning is semantic: MAJOR = breaking change,
 MINOR = new features, PATCH = bug fixes only.
 
+## [2.5.0] — 2027-01-02
+
+Bug-fix release from a full codebase audit. The largest batch of
+fixes yet, so this is a minor (feature-equivalent) bump rather
+than a patch:
+
+- **Identity-file cleanup no longer deletes user files.** The
+  stale-file sweep used any `_`-prefixed name as an identity
+  marker, deleting e.g. `_notes.txt` or `_backup.bin` on the
+  next wake. Only `_Firmware_v*`, `_Card_ID_*`, legacy
+  `Card_ID_*`, and `_MAC_*` files are now considered.
+- **`config_save()` writes all string values escaped**, and
+  `log_level_serial`/`log_level_file`/`active_log_READ_ONLY`
+  are validated on load, so a hand edit can no longer inject
+  quotes into `config.json` and corrupt it on the next save.
+- **Config parser hardening.** `json_get_number()` rejects
+  `NaN`/`inf`/hex/trailing-junk values (a `NaN`
+  `min_battery_voltage` previously disabled the battery
+  shutoff); `json_get_bool()` matches whole tokens only;
+  `json_get_string()` decodes `\uXXXX`; nested-value skipping
+  uses a proper bracket stack. A present-but-invalid `card_id`
+  no longer shadows a valid legacy `firmware_id`/`software_id`.
+- **OTA updater.** The embedded-version scan now keeps looking
+  past magic bytes whose version field is not a valid semver
+  instead of giving up; `esp_ota_end()` failures abort the
+  handle; filename comparisons no longer read past a `NUL`.
+- **DS3231 12-hour mode** is converted properly instead of
+  decoding PM hours as 32+. The peripheral-fail LED pattern
+  now fires once per wake instead of twice when the RTC is
+  dead (which also fails sensor init).
+- **`birdhouse config validate`** now recognises the legacy
+  `software_id`/`sample_interval_sec`/`active_log` keys and
+  checks enum values and numeric ranges, not just types.
+  Docs corrected where they disagreed with the code
+  (`min_battery_voltage` rejection vs. clamping,
+  `log_level_file` independence).
+
 ## [2.4.0] — 2027-01-01
 
 - **Onboard LED indicators (GPIO 8).** New `status_led_indicators`

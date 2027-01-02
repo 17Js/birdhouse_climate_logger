@@ -297,9 +297,10 @@ void app_main(void)
 
     // 4. Initialize RTC first: it owns the shared I2C bus, and the
     //    sensors add themselves to that bus in sensor_mgmt_init().
+    bool peripheral_failed = false;
     if (ds3231_init() != ESP_OK) {
         ESP_LOGE(TAG, "Failed to initialize RTC!");
-        status_led_pattern(STATUS_LED_PERIPHERAL_FAIL);
+        peripheral_failed = true;
     } else {
         // Factory-default DS3231s read 2000-xx-xx. Seed the clock once
         // from the build time (treated as UTC -- approximate until the
@@ -339,14 +340,18 @@ void app_main(void)
 #if SERIAL_TIME_PROMPT_ENABLED
     maybe_set_time_from_serial();
     // The prompt may have just set a new RTC time; re-sync so file
-    // metadata written below uses it.
-    ds3231_sync_system_time();
+    // metadata written below uses it. Only when the RTC is up:
+    // syncing against a failed init just logs another error.
+    if (ds3231_get_bus_handle() != NULL) ds3231_sync_system_time();
 #endif
 
     if (sensor_mgmt_init() != ESP_OK) {
         ESP_LOGW(TAG, "Sensor init had failures; failed reads will log -999.00");
-        status_led_pattern(STATUS_LED_PERIPHERAL_FAIL);
+        peripheral_failed = true;
     }
+    /* One pattern for the whole peripheral phase: a dead RTC
+     * also fails sensor init (no bus), which used to blink twice. */
+    if (peripheral_failed) status_led_pattern(STATUS_LED_PERIPHERAL_FAIL);
 
     // 5. Perform Data Capture and Logging
     sensor_data_t sensor_data = {0};
