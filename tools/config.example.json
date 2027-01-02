@@ -21,6 +21,13 @@
   "bme280_humidity_offset_rh": 0,
   "calibrate_humidity": false,
 
+  // Temperature: manual offsets and one-shot calibration.
+  // Set calibrate_temperature true only with both sensors side by side;
+  // it clears itself after one wake.
+  "sht41_temperature_offset_c": 0,
+  "bme280_temperature_offset_c": 0,
+  "calibrate_temperature": false,
+
   // Logged units (converted at CSV write time only).
   "temperature_unit": "celsius",
   "pressure_unit": "atm",

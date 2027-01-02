@@ -89,6 +89,20 @@ typedef struct {
      * set again. Leave it false in normal use, especially
      * when the sensors are in different places. */
     bool calibrate_humidity;
+    /* Manual temperature offsets in deg C, added to each sensor's
+     * reading (default 0, clamped to -10..10). Applied before
+     * fusion and deltas; the result is clamped to -50..130. */
+    float sht41_temperature_offset_c;
+    float bme280_temperature_offset_c;
+    /* One-shot temperature calibration (default false). Same
+     * contract as calibrate_humidity, but for temperature:
+     * set it to true only when both sensors are temporarily
+     * in the same air; the next wake samples each sensor
+     * independently (at least 3 times), folds each sensor's
+     * error against the inverse-variance fused temperature
+     * into its manual offset, saves config.json, and clears
+     * this flag. */
+    bool calibrate_temperature;
     /* Logged units (celsius/fahrenheit; hpa/kpa/atm/pa). Values
      * are stored in deg C and Pa and converted only when writing
      * a CSV row; the unit is also part of the column name. */
@@ -197,6 +211,22 @@ bool config_calibrate_humidity(void);
  * and the error is returned, so the calibration retries on
  * a later wake. */
 esp_err_t config_record_humidity_calibration(float sht41_delta_rh, float bme280_delta_rh);
+
+/* Manual temperature offsets in deg C (defaults 0). */
+float config_sht41_temperature_offset_c(void);
+float config_bme280_temperature_offset_c(void);
+
+/* Whether one-shot temperature calibration is pending
+ * (config.calibrate_temperature; default false). */
+bool config_calibrate_temperature(void);
+
+/* Record a one-shot temperature calibration: fold each sensor's
+ * correction (deg C, relative to the fused reference) into its
+ * manual offset, clear calibrate_temperature, and save the
+ * config. On save failure the in-memory config is restored
+ * and the error is returned, so the calibration retries on
+ * a later wake. */
+esp_err_t config_record_temperature_calibration(float sht41_delta_c, float bme280_delta_c);
 
 /* Logged temperature unit: "celsius" (default) or "fahrenheit"
  * (config.temperature_unit). */

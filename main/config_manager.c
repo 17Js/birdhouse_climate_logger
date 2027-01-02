@@ -469,6 +469,18 @@ bool config_calibrate_humidity(void) {
     return s_config.calibrate_humidity;
 }
 
+float config_sht41_temperature_offset_c(void) {
+    return s_config.sht41_temperature_offset_c;
+}
+
+float config_bme280_temperature_offset_c(void) {
+    return s_config.bme280_temperature_offset_c;
+}
+
+bool config_calibrate_temperature(void) {
+    return s_config.calibrate_temperature;
+}
+
 const char *config_temperature_unit(void) {
     return s_config.temperature_unit;
 }
@@ -646,6 +658,11 @@ esp_err_t config_save(void) {
             (double)s_config.sht41_humidity_offset_rh,
             (double)s_config.bme280_humidity_offset_rh,
             s_config.calibrate_humidity ? "true" : "false");
+    fprintf(f, ",\n// Temperature: manual offsets and one-shot calibration.\n// Set calibrate_temperature true only with both sensors side by side; it clears itself after one wake.");
+    fprintf(f, "\n  \"sht41_temperature_offset_c\": %g,\n  \"bme280_temperature_offset_c\": %g,\n  \"calibrate_temperature\": %s",
+            (double)s_config.sht41_temperature_offset_c,
+            (double)s_config.bme280_temperature_offset_c,
+            s_config.calibrate_temperature ? "true" : "false");
     fprintf(f, ",\n// Logged units (converted at CSV write time only).");
     fprintf(f, "\n  \"temperature_unit\": "); write_json_string(f, s_config.temperature_unit);
     fprintf(f, ",\n  \"pressure_unit\": "); write_json_string(f, s_config.pressure_unit);
@@ -696,6 +713,26 @@ esp_err_t config_record_humidity_calibration(float sht41_delta_rh, float bme280_
         s_config.sht41_humidity_offset_rh = old_sht41;
         s_config.bme280_humidity_offset_rh = old_bme280;
         s_config.calibrate_humidity = old_flag;
+    }
+    return ret;
+}
+
+
+esp_err_t config_record_temperature_calibration(float sht41_delta_c, float bme280_delta_c) {
+    const float max_offset = 10.0f;
+    float old_sht41 = s_config.sht41_temperature_offset_c;
+    float old_bme280 = s_config.bme280_temperature_offset_c;
+    bool old_flag = s_config.calibrate_temperature;
+    float new_sht41 = old_sht41 + sht41_delta_c;
+    float new_bme280 = old_bme280 + bme280_delta_c;
+    s_config.sht41_temperature_offset_c = new_sht41 < -max_offset ? -max_offset : new_sht41 > max_offset ? max_offset : new_sht41;
+    s_config.bme280_temperature_offset_c = new_bme280 < -max_offset ? -max_offset : new_bme280 > max_offset ? max_offset : new_bme280;
+    s_config.calibrate_temperature = false;
+    esp_err_t ret = config_save();
+    if (ret != ESP_OK) {
+        s_config.sht41_temperature_offset_c = old_sht41;
+        s_config.bme280_temperature_offset_c = old_bme280;
+        s_config.calibrate_temperature = old_flag;
     }
     return ret;
 }
@@ -810,6 +847,17 @@ esp_err_t config_load(void) {
     bool calibrate_hum = false;
     if (json_get_bool(buf, "calibrate_humidity", &calibrate_hum)) {
         s_config.calibrate_humidity = calibrate_hum;
+    }
+    double temp_off = 0;
+    if (json_get_number(buf, "sht41_temperature_offset_c", &temp_off)) {
+        s_config.sht41_temperature_offset_c = (float)(temp_off < -10 ? -10 : temp_off > 10 ? 10 : temp_off);
+    }
+    if (json_get_number(buf, "bme280_temperature_offset_c", &temp_off)) {
+        s_config.bme280_temperature_offset_c = (float)(temp_off < -10 ? -10 : temp_off > 10 ? 10 : temp_off);
+    }
+    bool calibrate_temp = false;
+    if (json_get_bool(buf, "calibrate_temperature", &calibrate_temp)) {
+        s_config.calibrate_temperature = calibrate_temp;
     }
     char tunit[sizeof(s_config.temperature_unit)] = "";
     if (json_get_string(buf, "temperature_unit", tunit, sizeof(tunit))) {

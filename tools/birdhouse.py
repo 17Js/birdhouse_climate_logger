@@ -362,7 +362,9 @@ def _config_schema():
         "include_deltas": bool, "humidity_averaging_enabled": bool,
         "humidity_average_samples": (int, float),
         "sht41_humidity_offset_rh": (int, float), "bme280_humidity_offset_rh": (int, float),
-        "calibrate_humidity": bool, "temperature_unit": str, "pressure_unit": str,
+        "calibrate_humidity": bool, "sht41_temperature_offset_c": (int, float),
+        "bme280_temperature_offset_c": (int, float), "calibrate_temperature": bool,
+        "temperature_unit": str, "pressure_unit": str,
         "sd_firmware_update": bool, "min_battery_voltage": (int, float),
         "wait_for_time_sync": bool, "awake_hold_sec": (int, float),
         "sd_fail_hold_sec": (int, float), "log_level_serial": str,
@@ -449,6 +451,7 @@ def cmd_config_validate(args):
         "sd_fail_hold_sec": (0, 3600), "min_battery_voltage": (0, 4.2),
         "humidity_average_samples": (1, 10),
         "sht41_humidity_offset_rh": (-20, 20), "bme280_humidity_offset_rh": (-20, 20),
+        "sht41_temperature_offset_c": (-10, 10), "bme280_temperature_offset_c": (-10, 10),
         "error_log_max_bytes": (4096, 1048576),
     }
     for key, allowed in _enums.items():

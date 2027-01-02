@@ -4,6 +4,23 @@ All notable changes to the Birdhouse Climate Logger firmware are
 documented here. Versioning is semantic: MAJOR = breaking change,
 MINOR = new features, PATCH = bug fixes only.
 
+## [2.6.0] — 2027-01-02
+
+- **`calibrate_temperature`**: one-shot temperature calibration,
+  the twin of the existing `calibrate_humidity`. Set it to
+  `true` only with both sensors side by side: the next wake
+  samples each sensor independently (at least 3 times,
+  temperature averaged over the burst), folds each sensor's
+  error against the inverse-variance fused temperature
+  (SHT41 ±0.2 °C, BME280 ±0.5 °C) into the new
+  `sht41_temperature_offset_c` / `bme280_temperature_offset_c`
+  keys (clamped to ±10 °C, result clamped to −50..130 °C),
+  saves `config.json`, and clears the flag. Same retry
+  behaviour as humidity: a failed read or failed save leaves
+  the flag on and the wake uncalibrated. Manual temperature
+  offsets are now also applied on every wake, before the
+  fused and delta columns.
+
 ## [2.5.0] — 2027-01-02
 
 Bug-fix release from a full codebase audit. The largest batch of

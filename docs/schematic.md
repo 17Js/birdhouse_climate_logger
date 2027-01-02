@@ -1,6 +1,6 @@
 # Prototype wiring
 
-A wiring plan for the current firmware (2.5.0), written as tables
+A wiring plan for the current firmware (2.6.0), written as tables
 instead of a drawn schematic. Everything in the first sections is
 taken from the code (`main/hardware_config.h`, `main/power_management.c`,
 `main/rtc_manager.c`, `main/sensor_manager.c`, `main/sd_card_manager.c`)
